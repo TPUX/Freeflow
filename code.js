@@ -1,0 +1,2532 @@
+// Freeflow — flow connectors for Figma.
+// The whole plugin is one function so the same engine can run outside the plugin:
+// on open, Freeflow stores its source in the file (shared plugin data 'freeflow' → engine.*),
+// and Claude runs it through the Figma API to draw connectors that are 100% Freeflow objects.
+function freeflowEngine(FREEFLOW_API) {
+// Freeflow — a free, unlimited flow-connector plugin for Figma (Autoflow-style).
+// Select an object, Shift-click the next one, and an arrow is drawn between them.
+// Connectors follow their endpoints while the plugin is open.
+
+const KEY = 'freeflow';            // pluginData on connector vectors (JSON)
+const LABEL_KEY = 'freeflowLabel'; // pluginData on label frames (connector id)
+const LABEL_FONT = { family: 'Inter', style: 'Medium' };
+const LABEL_BOLD = { family: 'Inter', style: 'Semi Bold' };
+const TIP_KEY = 'freeflowTip';      // pluginData on the canvas tooltip (label style picker)
+const DIAMOND_KEY = 'freeflowDiamond';   // pluginData on a decision diamond (JSON: block id, last x/y)
+const BLOCK_FOR_KEY = 'freeflowBlockFor'; // pluginData on a diamond's block statement (diamond id)
+// Label styling — matches the IF decision chip / card in the Tapo Design Toolkit.
+const CHIP_FILL = { r: 0x2E / 255, g: 0x43 / 255, b: 0x6B / 255 };
+const CHIP_STROKE = { r: 0x46 / 255, g: 0x57 / 255, b: 0xA4 / 255 };
+const BLOCK_FILL = { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 };
+const WHITE = { r: 1, g: 1, b: 1 };
+// IF statements (block + diamond statements) match the Toolkit Decision Card · 判断卡片
+// (.Annotation/Flow/Decision Card): dark card, white question, colored IF tag.
+// Default tag = the card's Orange 橙色 variant (golden #ED9E00).
+const IF_TAG = '#ED9E00';
+const IF_STROKE = { r: 0xED / 255, g: 0x9E / 255, b: 0 };   // default diamond outline
+// Tag colors per Toolkit variant; any other flow color uses the same 40% fill + solid outline rule.
+function ifTagColors(tone) {
+  const t = (!tone || tone.toUpperCase() === String(DEFAULTS.tone).toUpperCase()) ? IF_TAG : tone.toUpperCase();
+  if (t === '#4657A4') return { fill: { color: CHIP_FILL, opacity: 1 }, stroke: { color: CHIP_STROKE, opacity: 1 } };   // Blue 蓝色
+  if (t === '#9EA3AB') return { fill: { color: WHITE, opacity: 0.24 }, stroke: { color: WHITE, opacity: 0.5 } };       // Grey 灰色
+  const c = hexToRgb(t === '#FF3B30' ? '#EB2F45' : t);                                                                    // Red 红色 → card red
+  return { fill: { color: c, opacity: 0.4 }, stroke: { color: c, opacity: 1 } };
+}
+const BLOCK_WIDTH = 240;
+// Colors from the Tapo Design Toolkit flow annotations (91.5 Flow connectors) + the IF-chip blue
+// and Freeflow's default grey. A swatch recolors the whole element: line, chip / block tag, diamond.
+const FLOW_COLORS = [
+  ['Orange', '#FF9500'],   // transition
+  ['Green', '#34C759'],    // yes
+  ['Red', '#FF3B30'],      // no
+  ['Blue', '#4657A4'],     // IF chip
+  ['Grey', '#9EA3AB']      // default line
+];
+const DASH = [4, 4];      // Toolkit dotted line
+function mixRgb(a, b, t) { return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }; }
+// Chip colors for a tone: border = the tone, fill = the tone deepened toward the dark card.
+function toneColors(tone) {
+  if (!tone || tone.toUpperCase() === '#4657A4') return { fill: CHIP_FILL, stroke: CHIP_STROKE };
+  const c = hexToRgb(tone);
+  return { fill: mixRgb(c, { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 }, 0.55), stroke: c };
+}
+function applyTone(lab, tone) {
+  const tc = toneColors(tone);
+  const inner = lab && lab.type === 'GROUP' ? lab.children[0] : lab;
+  if (!inner) return;
+  const isBlock = inner.name === 'Block' || inner.name === 'Label · Block';
+  const chip = isBlock ? inner.findOne(n => n.name === 'Tag') : inner;
+  if (!chip) return;
+  if (isBlock) {
+    const ic = ifTagColors(tone);   // Toolkit Decision Card tag variants
+    setPaints(chip, 'fills', [{ type: 'SOLID', color: ic.fill.color, opacity: ic.fill.opacity }]);
+    setPaints(chip, 'strokes', [{ type: 'SOLID', color: ic.stroke.color, opacity: ic.stroke.opacity }]);
+    return;
+  }
+  setPaints(chip, 'fills', [{ type: 'SOLID', color: tc.fill }]); setPaints(chip, 'strokes', [{ type: 'SOLID', color: tc.stroke }]);
+}
+
+const DEFAULTS = {
+  path: 'elbow',        // elbow | curved | straight
+  startCap: 'NONE',
+  endCap: 'ARROW_LINES',
+  color: '#FF9500',     // default line: Toolkit orange (transition), dotted
+  width: 2,
+  dashed: true,
+  radius: 8,
+  gap: 0,              // connectors always touch the frame edges
+  startSide: 'right',   // auto | top | right | bottom | left — default: out the right side
+  endSide: 'left',      // default: into the left side
+  labelPos: 'center',   // left | center | right | top | bottom (relative to the point on the line)
+  labelStyle: 'chip',   // chip | block (IF decision card)
+  tone: '#FF9500',      // '' = blue chip / grey line, or a FLOW_COLORS hex
+  mode: 'chain',        // chain | fan
+  auto: true,
+  collapsed: false
+};
+const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'labelPos', 'labelStyle', 'tone'];
+const RENDER_VERSION = 12;   // 12: crossing another line costs a little;   // 11: lines sharing a side spread 8px apart;   // 10: route around IF cards, diamonds and other lines' labels;   // 9: lines keep 8px apart instead of overlapping; 8: frame-aware elbow routing; 7: store line points for placing the Chip / Block pills   // bump to force existing connectors to redraw
+const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
+
+// ---------- storage ----------
+// Everything Freeflow knows lives in *shared* plugin data under the 'freeflow' namespace, so
+// connectors drawn by Claude (through the Figma API, using this same engine) and by the
+// plugin are the same objects. Old private plugin data is migrated on first read.
+const NS = 'freeflow';
+function gpd(n, k) {
+  const v = n.getSharedPluginData(NS, k);
+  if (v) return v;
+  let old = '';
+  try { old = n.getPluginData(k); } catch (e) { /* not available outside the plugin */ }
+  if (old) { try { n.setSharedPluginData(NS, k, old); n.setPluginData(k, ''); } catch (e) { /* ignore */ } }
+  return old;
+}
+function spd(n, k, v) {
+  let cur = null, legacy = '';
+  try { cur = n.getSharedPluginData(NS, k); } catch (e) { /* ignore */ }
+  try { legacy = n.getPluginData(k); } catch (e) { /* ignore */ }
+  if (cur === v && !legacy) return;   // unchanged — don't write (each write counts as a page change)
+  n.setSharedPluginData(NS, k, v);
+  if (legacy) { try { n.setPluginData(k, ''); } catch (e) { /* ignore */ } }
+}
+// Set paints / numbers / effects only when they differ, for the same reason.
+function paintsEqual(cur, want) {
+  if (!Array.isArray(cur) || cur.length !== want.length) return false;
+  for (let i = 0; i < want.length; i++) {
+    const a = cur[i], b = want[i];
+    if (!a || a.type !== b.type || b.type !== 'SOLID' || a.visible === false) return false;
+    if (Math.abs(a.color.r - b.color.r) > 1e-3 || Math.abs(a.color.g - b.color.g) > 1e-3 || Math.abs(a.color.b - b.color.b) > 1e-3) return false;
+    if (Math.abs((a.opacity == null ? 1 : a.opacity) - (b.opacity == null ? 1 : b.opacity)) > 1e-3) return false;
+  }
+  return true;
+}
+function setPaints(n, prop, want) { try { if (paintsEqual(n[prop], want)) return; } catch (e) { /* mixed — just set */ } n[prop] = want; }
+function setNum(n, prop, v) { try { if (n[prop] === v) return; } catch (e) { /* ignore */ } n[prop] = v; }
+function setEffects(n, want) {
+  try {
+    const cur = n.effects, key = e => [e.type, e.visible !== false, e.radius, e.spread || 0, e.offset ? e.offset.x + ',' + e.offset.y : '', e.color ? [e.color.r, e.color.g, e.color.b, e.color.a].map(x => Math.round(x * 1000)).join(',') : ''].join('|');
+    if (cur.length === want.length && cur.every((e, i) => key(e) === key(want[i]))) return;
+  } catch (e) { /* ignore */ }
+  n.effects = want;
+}
+function setDash(n, want) { try { const c = n.dashPattern || []; if (c.length === want.length && c.every((x, i) => Math.abs(x - want[i]) < 1e-6)) return; } catch (e) { /* ignore */ } n.dashPattern = want; }
+function tagged(root, key) {
+  const out = new Map();
+  try { root.findAllWithCriteria({ sharedPluginData: { namespace: NS, keys: [key] } }).forEach(n => out.set(n.id, n)); } catch (e) { /* ignore */ }
+  try { root.findAllWithCriteria({ pluginData: { keys: [key] } }).forEach(n => out.set(n.id, n)); } catch (e) { /* ignore */ }
+  return Array.from(out.values());
+}
+function ffNotify(msg, opts) { try { figma.notify(msg, opts); } catch (e) { /* no toasts outside the plugin */ } }
+
+let settings = Object.assign({}, DEFAULTS);
+let order = [];                 // selection in click order
+let lastPicked = null;          // id of the most recently clicked object
+let selQueue = Promise.resolve();
+let pendingLabel = '';          // label typed with no connector selected → used by the next connector
+let lastConnectorId = null;     // most recently drawn connector — stays editable while its two objects are selected
+let armedFrom = null;           // "Link from selection": the next object clicked becomes the target
+let autoConnect = true;         // Shift-click connecting on/off (remembered between sessions)
+let connectorIds = new Set();
+let labelIds = new Set();
+let endIndex = new Map();     // object id (an end, or a frame/section around an end) → connector ids
+let byEnd = new Map();        // end object id → connector ids (direct ends only)
+let indexedEnds = {};         // connector id → 'from|to' when it was indexed
+let indexBuilt = false, indexDirty = true;
+let pendingIds = new Set();   // connectors to re-check on the next refresh
+let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
+let pendingDiamonds = new Set();
+let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
+const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
+const restyledPages = new Set();
+const linePts = new Map();    // connector id → its points (absolute), so new routes can keep clear of them
+let tipIds = new Set();           // tooltip option groups on canvas (label style picker)
+let tipNodes = [];
+let tipLabel = null;              // the label the tooltip sits next to (it follows when moved)
+let placeholderFor = null;        // connector whose label is a temporary "Label" placeholder
+const PLACEHOLDER = 'Label';
+let watchedPage = null;
+let refreshTimer = null;
+let refreshing = false;
+let refreshAgain = false;
+
+figma.skipInvisibleInstanceChildren = true;
+
+// ---------- helpers ----------
+function hexToRgb(hex) {
+  let h = String(hex || '').replace('#', '').trim();
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  const n = parseInt(h.slice(0, 6), 16);
+  if (isNaN(n) || h.length < 6) return { r: 0x9E / 255, g: 0xA3 / 255, b: 0xAB / 255 };
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+}
+function styleOf(s) { const o = {}; STYLE_KEYS.forEach(k => { o[k] = s[k]; }); return o; }
+function alive(n) { return !!n && !n.removed; }
+function readData(n) {
+  try { const raw = gpd(n, KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+}
+function writeData(n, d) {
+  spd(n, KEY, JSON.stringify(d));
+  if (d && d.pts) linePts.set(n.id, d.pts);
+  const k = d.from + '|' + d.to;
+  if (indexedEnds[n.id] !== k) {   // new line, or an end changed → index the ends right away, frames around them on the next refresh
+    indexedEnds[n.id] = k; indexDirty = true;
+    [d.from, d.to].forEach(e => { [endIndex, byEnd].forEach(m => { let st = m.get(e); if (!st) m.set(e, st = new Set()); st.add(n.id); }); });
+  }
+}
+function connectorsAt(id) { return indexBuilt ? Array.from(byEnd.get(id) || []) : Array.from(connectorIds); }
+async function rebuildIndex() {
+  indexDirty = false;
+  const ei = new Map(), be = new Map(), ie = {};
+  const add = (m, k, cid) => { let st = m.get(k); if (!st) m.set(k, st = new Set()); st.add(cid); };
+  for (const cid of Array.from(connectorIds)) {
+    const v = await figma.getNodeByIdAsync(cid); const d = alive(v) ? readData(v) : null;
+    if (!d) continue;
+    ie[cid] = d.from + '|' + d.to;
+    for (const e of [d.from, d.to]) {
+      add(be, e, cid); add(ei, e, cid);
+      const n = await figma.getNodeByIdAsync(e);
+      if (alive(n)) for (const p of ancestors(n)) add(ei, p.id, cid);
+    }
+  }
+  endIndex = ei; byEnd = be; indexedEnds = ie; indexBuilt = true;
+}
+function isConnector(n) { try { return alive(n) && gpd(n, KEY) !== ''; } catch (e) { return false; } }
+function isLabel(n) { try { return alive(n) && gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; } }
+function isTip(n) { try { return alive(n) && gpd(n, TIP_KEY) !== ''; } catch (e) { return false; } }
+function isDiamond(n) { try { return alive(n) && gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; } }
+function isDiamondBlock(n) { try { return alive(n) && gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; } }
+// Diamonds are normal connectable objects; their block statements are not.
+function isOurs(n) { return isConnector(n) || isLabel(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n); }
+function isLabelPart(n) { let p = n && n.parent; while (p && p.type !== 'PAGE') { if (isLabel(p) || isTip(p) || isDiamondBlock(p)) return true; p = p.parent; } return false; }
+// The editable text in a label (chip: its only text; block: the question, not the IF tag).
+function labelTextNode(lab) {
+  if (!lab || !lab.findOne) return lab && lab.type === 'TEXT' ? lab : null;
+  return lab.findOne(n => n.type === 'TEXT' && n.name === 'Label text') || lab.findOne(n => n.type === 'TEXT');
+}
+function box(n) {
+  const b = n && n.absoluteBoundingBox;
+  return b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+}
+function sigOf(A, B) {
+  const r = v => Math.round(v * 10) / 10;
+  return [A.x, A.y, A.w, A.h, B.x, B.y, B.w, B.h].map(r).join(',');
+}
+function parentOffset(p) {
+  if (!p || p.type === 'PAGE') return { x: 0, y: 0 };
+  const t = p.absoluteTransform;
+  return { x: t[0][2], y: t[1][2] };
+}
+
+// ---------- routing ----------
+// Connectors always attach at the midpoint of a side: left, top, right or bottom center.
+const SIDES = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
+const SIDE_NAMES = ['top', 'right', 'bottom', 'left'];
+const STUB = 16;
+
+function sidePoint(R, side, gap) {
+  const d = SIDES[side];
+  const cx = R.x + R.w / 2, cy = R.y + R.h / 2;
+  const x = side === 'left' ? R.x : side === 'right' ? R.x + R.w : cx;
+  const y = side === 'top' ? R.y : side === 'bottom' ? R.y + R.h : cy;
+  return { x: x + d.x * gap, y: y + d.y * gap };
+}
+
+function autoSides(A, B) {
+  const acx = A.x + A.w / 2, acy = A.y + A.h / 2;
+  const bcx = B.x + B.w / 2, bcy = B.y + B.h / 2;
+  const gapX = Math.max(B.x - (A.x + A.w), A.x - (B.x + B.w));
+  const gapY = Math.max(B.y - (A.y + A.h), A.y - (B.y + B.h));
+  let horiz;
+  if (gapX > 0 && gapY > 0) horiz = gapX >= gapY;
+  else if (gapX > 0) horiz = true;
+  else if (gapY > 0) horiz = false;
+  else horiz = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
+  if (horiz) return bcx >= acx ? ['right', 'left'] : ['left', 'right'];
+  return bcy >= acy ? ['bottom', 'top'] : ['top', 'bottom'];
+}
+
+// Pick the side of R that best faces point P (used when only one side is fixed).
+function facingSide(R, P, gap) {
+  let best = 'top', bestScore = Infinity;
+  SIDE_NAMES.forEach(side => {
+    const q = sidePoint(R, side, gap), d = SIDES[side];
+    const dist = Math.hypot(P.x - q.x, P.y - q.y);
+    const facing = (P.x - q.x) * d.x + (P.y - q.y) * d.y;   // >0 means P is in front of this side
+    const score = dist - (facing > 0 ? facing * 0.5 : 0) + (facing < 0 ? 10000 : 0);
+    if (score < bestScore) { bestScore = score; best = side; }
+  });
+  return best;
+}
+
+function resolveSides(A, B, s, gap) {
+  const fs = SIDES[s.startSide] ? s.startSide : null;
+  const fe = SIDES[s.endSide] ? s.endSide : null;
+  if (fs && fe) return [fs, fe];
+  if (!fs && !fe) return autoSides(A, B);
+  if (fs) return [fs, facingSide(B, sidePoint(A, fs, gap + STUB), gap)];
+  return [facingSide(A, sidePoint(B, fe, gap + STUB), gap), fe];
+}
+
+function swapXY(p) { return { x: p.y, y: p.x }; }
+function swapBox(R) { return { x: R.y, y: R.x, w: R.h, h: R.w }; }
+
+// Both ends horizontal (exit dir da.x, entry-side normal db.x).
+function routeHH(p0, p3, da, db, A, B, gap) {
+  const off = gap + STUB;
+  if (da.x === -db.x && (p3.x - p0.x) * da.x > 0) {            // facing each other
+    if (Math.abs(p0.y - p3.y) < 0.5) return [p0, p3];
+    const mx = (p0.x + p3.x) / 2;
+    return [p0, { x: mx, y: p0.y }, { x: mx, y: p3.y }, p3];
+  }
+  if (da.x === db.x) {                                           // same direction → U shape
+    const X = da.x > 0 ? Math.max(p0.x, p3.x) + STUB : Math.min(p0.x, p3.x) - STUB;
+    // Would a horizontal run cross the other box? Then detour above/below both.
+    const blocks = (R, y, x1, x2) => y > R.y - gap && y < R.y + R.h + gap &&
+      Math.max(R.x, Math.min(x1, x2)) < Math.min(R.x + R.w, Math.max(x1, x2));
+    if (blocks(B, p0.y, p0.x, X) || blocks(A, p3.y, p3.x, X)) {
+      const below = Math.max(A.y + A.h, B.y + B.h) + off;
+      const above = Math.min(A.y, B.y) - off;
+      const my = Math.abs(below - p0.y) <= Math.abs(p0.y - above) ? below : above;
+      const s0x = p0.x + da.x * STUB;
+      return [p0, { x: s0x, y: p0.y }, { x: s0x, y: my }, { x: X, y: my }, { x: X, y: p3.y }, p3];
+    }
+    return [p0, { x: X, y: p0.y }, { x: X, y: p3.y }, p3];
+  }
+  // Facing but behind each other → go around
+  const s0x = p0.x + da.x * STUB, s3x = p3.x + db.x * STUB;
+  let my = (p0.y + p3.y) / 2;
+  const inside = R => my > R.y - off && my < R.y + R.h + off;
+  if (inside(A) || inside(B)) {
+    const below = Math.max(A.y + A.h, B.y + B.h) + off;
+    const above = Math.min(A.y, B.y) - off;
+    my = Math.abs(below - my) <= Math.abs(my - above) ? below : above;
+  }
+  return [p0, { x: s0x, y: p0.y }, { x: s0x, y: my }, { x: s3x, y: my }, { x: s3x, y: p3.y }, p3];
+}
+
+// Horizontal exit, vertical entry.
+function routeHV(p0, p3, da, db) {
+  const c = { x: p3.x, y: p0.y };
+  if ((c.x - p0.x) * da.x > 0 && (c.y - p3.y) * db.y > 0) return [p0, c, p3];   // clean L
+  const s0 = { x: p0.x + da.x * STUB, y: p0.y };
+  const s3 = { x: p3.x, y: p3.y + db.y * STUB };
+  return [p0, s0, { x: s0.x, y: s3.y }, s3, p3];
+}
+
+function simplify(pts) {
+  const out = [];
+  pts.forEach(p => {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) return;
+    out.push(p);
+  });
+  for (let i = out.length - 2; i > 0; i--) {
+    const a = out[i - 1], b = out[i], c = out[i + 1];
+    if ((Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - c.x) < 0.01) || (Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - c.y) < 0.01)) out.splice(i, 1);
+  }
+  return out;
+}
+
+// Move point P straight out along direction d until it reaches the edge of box R.
+function pushToEdge(P, d, R) {
+  if (d.x > 0) return { x: Math.max(P.x, R.x + R.w), y: P.y };
+  if (d.x < 0) return { x: Math.min(P.x, R.x), y: P.y };
+  if (d.y > 0) return { x: P.x, y: Math.max(P.y, R.y + R.h) };
+  return { x: P.x, y: Math.min(P.y, R.y) };
+}
+
+// ---------- frame-aware elbow routing ----------
+// Rule: a line gets out of the frame it starts in the fastest way, and stays out of other
+// frames unless that frame holds the thing it's going to. Done as a cheapest-path search on a
+// grid built from the frame edges: distance inside the start frame costs 6×, inside the target's
+// frame 1.5×, inside any other frame 60× (so it goes around), and each bend ~24px.
+const ROUTE_CLEAR = 24;   // keep lines this far off other frames' edges
+const BEND_COST = 24;
+const ZONE_ESCAPE = 6, ZONE_ENTER = 1.5, ZONE_FOREIGN = 60, ZONE_BLOCK = 1000;
+const DIRS = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+function dirIndex(d) { return d.x > 0 ? 0 : d.y > 0 ? 1 : d.x < 0 ? 2 : 3; }
+function strictlyIn(P, R) { return P.x > R.x + 0.5 && P.x < R.x + R.w - 0.5 && P.y > R.y + 0.5 && P.y < R.y + R.h - 0.5; }
+
+// Other lines are lanes: running on top of one (or closer than LANE) costs extra, and the grid
+// gets lanes LANE px either side of every nearby line, so a new line runs alongside instead.
+const LANE = 8, OVERLAP_W = 8, CROSS_COST = 40;   // crossing a line is fine but not free: prefer the inside turn
+function gridRoute(p0, p3, da, db, A, B, frames, others) {
+  const s0 = { x: p0.x + da.x * STUB, y: p0.y + da.y * STUB };
+  const s3 = { x: p3.x + db.x * STUB, y: p3.y + db.y * STUB };
+  const zones = [];
+  const add = (R, endpointBox) => {
+    if (!R || !(R.w > 0) || !(R.h > 0)) return;
+    const c0 = strictlyIn(p0, R), c3 = strictlyIn(p3, R);
+    const soft = !endpointBox && !c0 && !c3 && R.cost != null;   // e.g. another line's label: go around, but no big detour
+    const w = c0 && c3 ? 1 : c0 ? ZONE_ESCAPE : c3 ? ZONE_ENTER : endpointBox ? ZONE_BLOCK : soft ? R.cost : ZONE_FOREIGN;
+    if (w === 1) return;
+    const pad = soft ? (R.clear || 0) : w === ZONE_BLOCK ? STUB : ROUTE_CLEAR;   // runs along an edge count as inside it
+    zones.push({ x: R.x - pad + 1, y: R.y - pad + 1, x2: R.x + R.w + pad - 1, y2: R.y + R.h + pad - 1, w, R, pad, soft });
+  };
+  add(A, true); add(B, true);
+  (frames || []).forEach(R => add(R, false));
+
+  const xs = [s0.x, s3.x], ys = [s0.y, s3.y];
+  zones.forEach(z => {
+    const R = z.R, p = z.pad;
+    xs.push(R.x, R.x + R.w, R.x - p, R.x + R.w + p, R.x - ROUTE_CLEAR, R.x + R.w + ROUTE_CLEAR);
+    ys.push(R.y, R.y + R.h, R.y - p, R.y + R.h + p, R.y - ROUTE_CLEAR, R.y + R.h + ROUTE_CLEAR);
+  });
+  const hseg = [], vseg = [];   // nearby segments of other lines
+  if (others && others.length) {
+    const M = 600, rx = Math.min(p0.x, p3.x) - M, rx2 = Math.max(p0.x, p3.x) + M, ry = Math.min(p0.y, p3.y) - M, ry2 = Math.max(p0.y, p3.y) + M;
+    others.forEach(pts => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (Math.max(a.x, b.x) < rx || Math.min(a.x, b.x) > rx2 || Math.max(a.y, b.y) < ry || Math.min(a.y, b.y) > ry2) continue;
+        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 0.5) { hseg.push({ c: a.y, lo: Math.min(a.x, b.x), hi: Math.max(a.x, b.x) }); ys.push(a.y - LANE, a.y + LANE); }
+        else if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 0.5) { vseg.push({ c: a.x, lo: Math.min(a.y, b.y), hi: Math.max(a.y, b.y) }); xs.push(a.x - LANE, a.x + LANE); }
+      }
+    });
+  }
+  // crossing: this step runs across a segment of another line (perpendicular)
+  const crossCost = (perp, c, lo, hi) => {
+    let n = 0;
+    for (const g of perp) if (g.c > lo + 0.01 && g.c < hi - 0.01 && c > g.lo + 0.01 && c < g.hi - 0.01) n++;
+    return n * CROSS_COST;
+  };
+  const overlapCost = (segs, c, lo, hi) => {
+    let o = 0;
+    for (const g of segs) if (Math.abs(g.c - c) < LANE - 0.5) { const ov = Math.min(hi, g.hi) - Math.max(lo, g.lo); if (ov > 0.5) o += ov; }
+    return o * OVERLAP_W;
+  };
+  const uniq = a => { a.sort((m, n) => m - n); const o = []; a.forEach(v => { if (!o.length || v - o[o.length - 1] > 0.01) o.push(v); }); return o; };
+  const mids = a => { const o = []; for (let i = 0; i < a.length; i++) { o.push(a[i]); if (i < a.length - 1 && a[i + 1] - a[i] > 3 * ROUTE_CLEAR) o.push((a[i] + a[i + 1]) / 2); } return o; };
+  const X = mids(uniq(xs)), Y = mids(uniq(ys));
+  const nx = X.length, ny = Y.length;
+  if (nx * ny > 20000) return null;   // too big to search quickly — fall back to the simple route
+  const ix0 = X.indexOf(s0.x), iy0 = Y.indexOf(s0.y), ix3 = X.indexOf(s3.x), iy3 = Y.indexOf(s3.y);
+  if (ix0 < 0 || iy0 < 0 || ix3 < 0 || iy3 < 0) return null;
+
+  // Outside every frame, cost rises gently the closer the line runs to a frame, so it takes
+  // the middle of a gap rather than hugging one side.
+  const NEAR = 160;
+  const weightAt = (x, y) => {
+    let w = 1, dmin = Infinity;
+    for (const z of zones) {
+      if (x > z.x && x < z.x2 && y > z.y && y < z.y2) { if (z.w > w) w = z.w; continue; }
+      if (z.w === ZONE_BLOCK || z.soft) continue;
+      const dx = Math.max(z.R.x - x, 0, x - (z.R.x + z.R.w)), dy = Math.max(z.R.y - y, 0, y - (z.R.y + z.R.h));
+      const dd = Math.max(dx, dy); if (dd < dmin) dmin = dd;
+    }
+    if (w === 1 && dmin < NEAR) w = 1 + 0.1 * (1 - dmin / NEAR);
+    return w;
+  };
+  const hW = new Float64Array((nx - 1) * ny).fill(-1), vW = new Float64Array(nx * (ny - 1)).fill(-1);
+  const edgeCost = (i, j, d) => {   // cost of one step from grid node (i,j) in direction d
+    if (d === 0 || d === 2) { const a = d === 0 ? i : i - 1; const k = a * ny + j; if (hW[k] < 0) hW[k] = (X[a + 1] - X[a]) * weightAt((X[a] + X[a + 1]) / 2, Y[j]) + overlapCost(hseg, Y[j], X[a], X[a + 1]) + crossCost(vseg, Y[j], X[a], X[a + 1]); return hW[k]; }
+    const b = d === 1 ? j : j - 1; const k = i * (ny - 1) + b; if (vW[k] < 0) vW[k] = (Y[b + 1] - Y[b]) * weightAt(X[i], (Y[b] + Y[b + 1]) / 2) + overlapCost(vseg, X[i], Y[b], Y[b + 1]) + crossCost(hseg, X[i], Y[b], Y[b + 1]); return vW[k];
+  };
+
+  // Dijkstra over (node, heading)
+  const N = nx * ny * 4, dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+  const heap = [];   // [cost, state]
+  const push = (c, st) => { heap.push([c, st]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  const sid = (i, j, d) => ((i * ny + j) << 2) | d;
+  const start = sid(ix0, iy0, dirIndex(da)); dist[start] = 0; push(0, start);
+  const arriveDir = dirIndex({ x: -db.x, y: -db.y });
+  let best = -1, bestCost = Infinity;
+  while (heap.length) {
+    const [c, st] = pop();
+    if (c > dist[st] || c >= bestCost) continue;
+    const d = st & 3, node = st >> 2, i = Math.floor(node / ny), j = node % ny;
+    if (i === ix3 && j === iy3) {
+      const fin = c + (d === arriveDir ? 0 : (d === (arriveDir + 2) % 4 ? 3 * BEND_COST : BEND_COST));
+      if (fin < bestCost) { bestCost = fin; best = st; }
+      continue;
+    }
+    for (let nd = 0; nd < 4; nd++) {
+      if (nd === (d + 2) % 4) continue;   // no U-turns in place
+      const ni = i + DIRS[nd].x, nj = j + DIRS[nd].y;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+      const nc = c + edgeCost(i, j, nd) + (nd === d ? 0 : BEND_COST);
+      const ns = sid(ni, nj, nd);
+      if (nc < dist[ns]) { dist[ns] = nc; prev[ns] = st; push(nc, ns); }
+    }
+  }
+  if (best < 0) return null;
+  const path = [];
+  for (let st = best; st >= 0; st = prev[st]) { const node = st >> 2; path.push({ x: X[Math.floor(node / ny)], y: Y[node % ny] }); }
+  path.reverse();
+  return simplify([p0].concat(path, [p3]));
+}
+
+// EA / EB: the outermost frames around each end that don't also contain the other end.
+// The line leaves EA (and enters EB) straight before it bends, so a button inside a
+// phone screen runs out of the screen first instead of bending inside it.
+function route(A, B, s, EA, EB, frames, others) {
+  const gap = 0;   // always run fully to the edge of the frames
+  EA = EA || A; EB = EB || B;
+  const sides = resolveSides(A, B, s, gap);
+  const sa = sides[0], sb = sides[1];
+  let p0 = sidePoint(A, sa, gap), p3 = sidePoint(B, sb, gap);
+  // several lines on the same side of one object are spread along it (see slotOffset)
+  const along = (P, side, o) => !o ? P : (side === 'left' || side === 'right') ? { x: P.x, y: P.y + o } : { x: P.x + o, y: P.y };
+  p0 = along(p0, sa, s._o0); p3 = along(p3, sb, s._o3);
+  const da = SIDES[sa], db = SIDES[sb];
+
+  if (s.path === 'straight') {
+    return { verts: [p0, p3], segs: [{ start: 0, end: 1 }], mid: { x: (p0.x + p3.x) / 2, y: (p0.y + p3.y) / 2 }, midDir: { x: p3.x - p0.x, y: p3.y - p0.y }, sides };
+  }
+
+  if (s.path === 'curved') {
+    const dist = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+    const k = Math.max(24, Math.min(dist * 0.5, 240));
+    const t0 = { x: da.x * k, y: da.y * k };
+    const t1 = { x: db.x * k, y: db.y * k };
+    const c1 = { x: p0.x + t0.x, y: p0.y + t0.y }, c2 = { x: p3.x + t1.x, y: p3.y + t1.y };
+    const mid = { x: (p0.x + 3 * c1.x + 3 * c2.x + p3.x) / 8, y: (p0.y + 3 * c1.y + 3 * c2.y + p3.y) / 8 };
+    const midDir = { x: p3.x + c2.x - c1.x - p0.x, y: p3.y + c2.y - c1.y - p0.y };
+    return { verts: [p0, p3], segs: [{ start: 0, end: 1, tangentStart: t0, tangentEnd: t1 }], mid, midDir, sides };
+  }
+
+  // elbow — frame-aware route when we know the frames around the line
+  if (frames) {
+    const fr = frames.concat([EA, EB]);
+    const smart = gridRoute(p0, p3, da, db, A, B, fr, others) || (others && others.length ? gridRoute(p0, p3, da, db, A, B, fr, null) : null);
+    if (smart) {
+      const segs = [];
+      for (let i = 0; i < smart.length - 1; i++) segs.push({ start: i, end: i + 1 });
+      const pm = polyMid(smart);
+      return { verts: smart, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+    }
+  }
+  // fallback — route between the escape points, then add the straight runs out of / into the frames
+  const q0 = pushToEdge(p0, da, EA), q3 = pushToEdge(p3, db, EB);
+  const hA = da.x !== 0, hB = db.x !== 0;
+  let pts;
+  if (hA && hB) pts = routeHH(q0, q3, da, db, EA, EB, gap);
+  else if (!hA && !hB) pts = routeHH(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db), swapBox(EA), swapBox(EB), gap).map(swapXY);
+  else if (hA) pts = routeHV(q0, q3, da, db);
+  else pts = routeHV(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db)).map(swapXY);
+  pts = simplify([p0].concat(pts, [p3]));
+
+  const segs = [];
+  for (let i = 0; i < pts.length - 1; i++) segs.push({ start: i, end: i + 1 });
+  const pm = polyMid(pts);
+  return { verts: pts, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+}
+
+function polyMid(pts) {
+  const lens = []; let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    lens.push(l); total += l;
+  }
+  let half = total / 2;
+  for (let i = 0; i < lens.length; i++) {
+    if (half <= lens[i] || i === lens.length - 1) {
+      const t = lens[i] ? half / lens[i] : 0;
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t, dir: { x: pts[i + 1].x - pts[i].x, y: pts[i + 1].y - pts[i].y } };
+    }
+    half -= lens[i];
+  }
+  return { x: pts[0].x, y: pts[0].y, dir: { x: 1, y: 0 } };
+}
+
+// Position along a polyline as a 0..1 fraction of its length, and back.
+function lineLen(pts) { let L = 0; for (let i = 0; i < pts.length - 1; i++) L += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y); return L; }
+function tOfPoint(pts, P) {
+  const L = lineLen(pts) || 1; let acc = 0, bestT = 0.5, bestD = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, l = Math.sqrt(l2);
+    const u = l2 ? Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / l2)) : 0;
+    const q = { x: a.x + dx * u, y: a.y + dy * u }, dd = Math.hypot(P.x - q.x, P.y - q.y);
+    if (dd < bestD) { bestD = dd; bestT = (acc + l * u) / L; }
+    acc += l;
+  }
+  return bestT;
+}
+function pointAtT(pts, t) {
+  const L = lineLen(pts); let rem = Math.max(0, Math.min(1, t)) * L;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (rem <= l || i === pts.length - 2) { const u = l ? rem / l : 0; return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, dir: { x: b.x - a.x, y: b.y - a.y } }; }
+    rem -= l;
+  }
+  return { x: pts[0].x, y: pts[0].y, dir: { x: 1, y: 0 } };
+}
+function centerOf(n) { const b = n && n.absoluteBoundingBox; return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; }
+
+// ---------- placement ----------
+function ancestors(n) {
+  const out = []; let p = n.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') { out.push(p); p = p.parent; }
+  return out;
+}
+// Outermost container of n that does not also contain `other` (or n itself).
+function escapeBox(n, other) {
+  let R = box(n);
+  const shared = new Set(ancestors(other).map(p => p.id));
+  for (const p of ancestors(n)) {
+    if (shared.has(p.id) || p.id === other.id) break;
+    const pb = box(p);
+    if (pb) R = pb;
+  }
+  return R;
+}
+// Frames the line should know about: everything frame-like at the level where the two ends'
+// containers sit (Sections are looked into), near the two ends. Connectors and labels are skipped.
+const FRAME_TYPES = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'GROUP'];
+const LABEL_COST = 12, LABEL_CLEAR = 6;
+function routeFrames(a, b, A, B, selfId) {
+  const setB = new Set([b].concat(ancestors(b)).map(n => n.id));
+  let lca = figma.currentPage;
+  if (setB.has(a.id)) lca = a;
+  else for (const p of ancestors(a)) { if (setB.has(p.id)) { lca = p; break; } }
+  const M = 500;
+  const rx = Math.min(A.x, B.x) - M, ry = Math.min(A.y, B.y) - M;
+  const rx2 = Math.max(A.x + A.w, B.x + B.w) + M, ry2 = Math.max(A.y + A.h, B.y + B.h) + M;
+  const out = [];
+  const visit = (n, depth) => {
+    const kids = n.children || [];
+    for (const c of kids) {
+      if (c.visible === false || c.id === a.id || c.id === b.id) continue;
+      // Freeflow's own flow pieces: IF cards and diamonds are solid; another line's label is a soft
+      // obstacle; this line's own label, lines and option pills are ignored.
+      const card = isDiamondBlock(c) || isDiamond(c);
+      const otherLabel = !card && isLabel(c) && gpd(c, LABEL_KEY) !== selfId;
+      if (!card && !otherLabel && isOurs(c)) continue;
+      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
+      if (!card && !otherLabel && FRAME_TYPES.indexOf(c.type) === -1) continue;
+      const R = box(c);
+      if (!R || R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
+      if (otherLabel) { R.cost = LABEL_COST; R.clear = LABEL_CLEAR; }
+      out.push(R);
+      if (out.length > 120) return;
+    }
+  };
+  try { visit(lca, 0); } catch (e) { /* best effort */ }
+  return out;
+}
+function insideInstance(n) {
+  let p = n;
+  while (p && p.type !== 'PAGE') { if (p.type === 'INSTANCE') return true; p = p.parent; }
+  return false;
+}
+// Put the connector in the closest shared Section / plain Frame so it moves with it.
+function chooseParent(a, b) {
+  const bAnc = new Set(ancestors(b).map(n => n.id));
+  for (const p of ancestors(a)) {
+    if (!bAnc.has(p.id) || insideInstance(p)) continue;
+    if (p.type === 'SECTION') return p;
+    if ((p.type === 'FRAME' || p.type === 'COMPONENT') && p.layoutMode === 'NONE') return p;
+  }
+  return figma.currentPage;
+}
+
+// Several lines leaving (or arriving at) the same side of the same object get their own points,
+// LANE px apart around the side's center, ordered by where each line goes so they never cross
+// at the start. One line stays exactly on the center; diamonds' points are never spread.
+async function slotOffset(selfId, endNode, side, role, selfFar) {
+  const E = box(endNode);
+  if (!SIDES[side] || !E || isDiamond(endNode)) return { off: 0, list: [] };
+  const vert = side === 'left' || side === 'right';   // points spread along y for left/right sides
+  const list = [{ id: selfId, key: vert ? selfFar.y : selfFar.x, self: true }];
+  for (const id of connectorsAt(endNode.id)) {
+    if (id === selfId || !connectorIds.has(id)) continue;
+    const c = await figma.getNodeByIdAsync(id);
+    const pd = alive(c) ? readData(c) : null;
+    if (!pd) continue;
+    const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
+    if (!mine) continue;
+    const far = await figma.getNodeByIdAsync(role === 'from' ? pd.to : pd.from);
+    const fb = alive(far) ? box(far) : null;
+    if (!fb) continue;
+    list.push({ id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c, pd });
+  }
+  list.sort((p, q) => (p.key - q.key) || (p.id < q.id ? -1 : 1));
+  const n = list.length, len = vert ? E.h : E.w;
+  const gap = Math.min(LANE, (len - 4) / Math.max(1, n));
+  list.forEach((e, i) => { e.off = n > 1 ? Math.round((i - (n - 1) / 2) * gap * 2) / 2 : 0; });
+  return { off: list.find(e => e.self).off, list };
+}
+// Peers whose point should move because a line joined or left their side → redraw them too.
+function reslot(list, role, selfId) {
+  list.forEach(e => {
+    if (e.self || !e.pd) return;
+    const cur = role === 'from' ? (e.pd.o0 || 0) : (e.pd.o3 || 0);
+    if (Math.abs(cur - e.off) < 0.01) return;
+    e.pd.ver = -1; writeData(e.c, e.pd);   // forces a redraw on the next pass
+    pendingIds.add(e.id);
+  });
+}
+
+// ---------- drawing ----------
+async function draw(v) {
+  const d = readData(v);
+  if (!d) return false;
+  const a = await figma.getNodeByIdAsync(d.from);
+  const b = await figma.getNodeByIdAsync(d.to);
+  if (!alive(a) || !alive(b) || !box(a) || !box(b)) { await handleMissing(v, d, a, b); return false; }
+  d.fa = fingerprint(a); d.fb = fingerprint(b);   // what each end is attached to, for reattaching later
+  if (d.orphanSince) { delete d.orphanSince; orphanIds.delete(v.id); await setConnectorHidden(v, d, false); }
+
+  const A = box(a), B = box(b);
+  const s = Object.assign({}, DEFAULTS, d.style);
+  const sides0 = resolveSides(A, B, s, 0);
+  const cA = { x: A.x + A.w / 2, y: A.y + A.h / 2 }, cB = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
+  const slotA = await slotOffset(v.id, a, sides0[0], 'from', cB), slotB = await slotOffset(v.id, b, sides0[1], 'to', cA);
+  s._o0 = slotA.off; s._o3 = slotB.off;
+  const others = [];
+  if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
+  const g = route(A, B, s, escapeBox(a, b), escapeBox(b, a), s.path === 'elbow' ? routeFrames(a, b, A, B, v.id) : null, others);
+
+  let minX = Infinity, minY = Infinity;
+  g.verts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  const off = parentOffset(v.parent);
+  setNum(v, 'x', minX - off.x);
+  setNum(v, 'y', minY - off.y);
+
+  const last = g.verts.length - 1;
+  const vertices = g.verts.map((p, i) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+    strokeCap: i === 0 ? s.startCap : i === last ? s.endCap : 'NONE',
+    strokeJoin: 'ROUND',
+    cornerRadius: (s.path === 'elbow' && i > 0 && i < last) ? Math.max(0, Number(s.radius) || 0) : 0
+  }));
+  const segments = g.segs.map(sg => ({
+    start: sg.start, end: sg.end,
+    tangentStart: sg.tangentStart || { x: 0, y: 0 },
+    tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
+  }));
+
+  try {
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  } catch (e) {
+    // Older Figma builds may not know newer cap types — fall back to a basic arrow.
+    vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  }
+
+  const w = Math.max(0.5, Number(s.width) || 1);
+  if (v.fills.length) v.fills = [];
+  setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
+  setNum(v, 'strokeWeight', w);
+  setDash(v, s.dashed ? DASH.slice() : []);
+
+  d.sig = sigOf(A, B);
+  d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
+  d.ver = RENDER_VERSION;
+  d.mid = { x: g.mid.x, y: g.mid.y };   // absolute midpoint, used to place the Chip / Block pills
+  d.pts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  writeData(v, d);
+  // A line joined or left this side → neighbours move to their new points; then route this line
+  // once more so it runs cleanly beside them.
+  const before = pendingIds.size;
+  reslot(slotA.list, 'from', v.id); reslot(slotB.list, 'to', v.id);
+  if (pendingIds.size > before) {
+    d.ver = -1; writeData(v, d); pendingIds.add(v.id);
+    try { schedule(); } catch (e) { /* ignore */ }
+  }
+  await placeLabel(v, d, g.mid, g.midDir, s);
+  if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
+  if (tipConnector && tipConnector.id === v.id) positionTip();
+  return true;
+}
+
+// Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
+async function placeLabel(v, d, mid, dir, s) {
+  let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  if (!alive(lab)) lab = null;
+
+  // Text edited directly on the canvas wins over the stored label.
+  if (lab) {
+    const tNode = labelTextNode(lab);
+    if (tNode && typeof d.labelSynced === 'string' && tNode.characters !== d.labelSynced) d.label = tNode.characters;
+  }
+  // Labels are a Group wrapping an auto-layout frame (groups show no name on the canvas).
+  // Rebuild anything older: plain groups, or bare frames from the previous version.
+  const isCurrent = lab && lab.type === 'GROUP' && lab.children.length === 1 && lab.children[0].type === 'FRAME' && lab.children[0].layoutMode !== 'NONE';
+  if (lab && !isCurrent) { labelIds.delete(lab.id); lab.remove(); lab = null; delete d.labelColor; }
+  // Rebuild when the label style changed (chip ↔ block) or the label predates styles.
+  const want = s.labelStyle === 'block' ? 'block' : 'chip';
+  const pts = d.pts && d.pts.length > 1 ? d.pts : null;
+  // A chip the user dragged: remember its new spot as a position along the line.
+  if (lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
+    const c0 = centerOf(lab);
+    if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 1) {
+      d.labelT = tOfPoint(pts, c0);
+      // Which side of the line it was dropped on: left / center / right
+      // (above / center / below on horizontal lines). It stays on that side from now on.
+      const q = pointAtT(pts, d.labelT);
+      const vert = q.dir && Math.abs(q.dir.y) > Math.abs(q.dir.x);
+      const offN = vert ? c0.x - q.x : c0.y - q.y;
+      const half = (vert ? lab.width : lab.height) / 2;
+      const side = Math.abs(offN) < Math.max(6, half * 0.5) ? 'center' : vert ? (offN < 0 ? 'left' : 'right') : (offN < 0 ? 'top' : 'bottom');
+      d.style = Object.assign({}, d.style, { labelPos: side });
+      d.keepLabel = true;   // moved by hand → it's a real label now
+      s.labelPos = side;
+    }
+  }
+  // Switching chip ↔ block: the new one goes exactly where the old one was.
+  let placeAt = d.placeAt || null;   // one-shot spot (e.g. where the pills were)
+  delete d.placeAt;
+  if (lab && gpd(lab, 'style') !== want) {
+    placeAt = centerOf(lab) || placeAt;
+    labelIds.delete(lab.id); lab.remove(); lab = null;
+  }
+  if (placeAt && want === 'chip' && pts) d.labelT = tOfPoint(pts, placeAt);
+
+  const text = String(d.label || '').trim();
+  if (!text) {
+    if (lab) { labelIds.delete(lab.id); lab.remove(); }
+    delete d.labelId; delete d.labelSynced; delete d.labelColor;
+    writeData(v, d);
+    return;
+  }
+
+  await figma.loadFontAsync(LABEL_FONT);
+  await figma.loadFontAsync(LABEL_BOLD);
+  const parent = v.parent;
+  let t;
+  const created = !lab;
+  if (!lab) {
+    const inner = want === 'block' ? buildBlock() : buildChip();
+    parent.appendChild(inner);
+    const near = placeAt || (pts && d.labelT != null ? pointAtT(pts, d.labelT) : mid);
+    const off0 = parentOffset(parent);
+    inner.x = Math.round(near.x - off0.x); inner.y = Math.round(near.y - off0.y);   // build in place, no flash at the corner
+    lab = figma.group([inner], parent);
+    lab.name = inner.name;
+    inner.name = want === 'block' ? 'Block' : 'Chip';
+    t = labelTextNode(lab);
+    spd(lab, LABEL_KEY, v.id);
+    spd(lab, 'style', want);
+    d.labelId = lab.id;
+    labelIds.add(lab.id);
+  } else {
+    if (lab.parent !== parent) parent.appendChild(lab);
+    t = labelTextNode(lab);
+    if (!t) { t = figma.createText(); t.name = 'Label text'; t.fontName = LABEL_BOLD; t.fontSize = 12; t.fills = [{ type: 'SOLID', color: WHITE }]; lab.children[0].appendChild(t); }
+  }
+
+  if (t.characters !== text) {
+    try { await figma.loadFontAsync(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
+    t.characters = text;
+  }
+  delete d.labelColor;
+  if (want === 'block') styleIfBlock(lab);   // tag color applied just below
+  applyTone(lab, s.tone);   // chip / block tag follow the element's color
+  d.labelSynced = t.characters;
+
+  // Block statements stay where they are: they're placed (centered on the line) only
+  // when first created or switched to Block; after that, moving the block or its
+  // objects never snaps it back.
+  const realign = !!d.realign; delete d.realign;   // alignment picked in the toolbar → move the block once
+  if (want === 'block' && !created && !realign) { anchorLabelGrowth(lab); d.labelLast = centerOf(lab); writeData(v, d); return; }
+
+  const bw = lab.width, bh = lab.height;
+  const off = parentOffset(parent);
+  // Position: centered on the line, or beside it (left/right; above/below on horizontal lines).
+  const LABEL_OFFSET = 6;
+  let base = mid;
+  if (want === 'block' && realign && pts) { const c1 = centerOf(lab); base = c1 ? pointAtT(pts, tOfPoint(pts, c1)) : mid; dir = base.dir || dir; }
+  else if (want === 'block' && placeAt) base = placeAt;
+  else if (pts && d.labelT != null) { const q = pointAtT(pts, d.labelT); base = q; dir = q.dir; }
+  let cx = base.x, cy = base.y;
+  const pos = want === 'block' && !realign ? 'center' : (s.labelPos || 'center');
+  if (pos !== 'center') {
+    // The edge nearest the anchor point stays put: left / right beside it, top / bottom above / below.
+    const gap = LABEL_OFFSET + Math.max(1, Number(s.width) || 1) / 2;
+    if (pos === 'left') cx -= bw / 2 + gap;
+    else if (pos === 'right') cx += bw / 2 + gap;
+    else if (pos === 'top') cy -= bh / 2 + gap;
+    else if (pos === 'bottom') cy += bh / 2 + gap;
+  }
+  // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
+  // left of the line → right-aligned (the edge near the line stays put as the text changes).
+  if (want === 'chip') {
+    const align = pos === 'right' ? 'LEFT' : pos === 'left' ? 'RIGHT' : 'CENTER';
+    if (t.textAlignHorizontal !== align) t.textAlignHorizontal = align;
+    const inner = lab.children[0];
+    const pa = align === 'LEFT' ? 'MIN' : align === 'RIGHT' ? 'MAX' : 'CENTER';
+    if (inner && inner.layoutMode !== 'NONE' && inner.primaryAxisAlignItems !== pa) inner.primaryAxisAlignItems = pa;
+  }
+  setNum(lab, 'x', Math.round(cx - off.x - bw / 2));
+  if (want === 'chip' && pos !== 'top' && pos !== 'bottom') {
+    // keep where a one-line chip would sit; extra lines push it up, not down
+    const h0 = Math.min(bh, parseFloat(gpd(lab, 'h0')) || bh);
+    setNum(lab, 'y', Math.round(cy - off.y + h0 / 2 - bh));
+  } else setNum(lab, 'y', Math.round(cy - off.y - bh / 2));
+  spd(lab, 'h', String(bh));
+  spd(lab, 'w', String(bw));
+  spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
+  { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
+  d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
+  if ((tipLabel && tipLabel.id === lab.id) || (tipConnector && tipConnector.id === v.id)) positionTip();
+  writeData(v, d);
+}
+
+// Labels grow upward: when the text wraps to more lines, keep the bottom edge where it was
+// so the card never spills down over the line below it.
+function anchorLabelGrowth(lab) {
+  if (!alive(lab)) return false;
+  const h = lab.height, w = lab.width;
+  const prev = parseFloat(gpd(lab, 'h'));
+  let moved = false;
+  if (prev && Math.abs(h - prev) > 0.5) { lab.y = Math.round(lab.y - (h - prev)); moved = true; }
+  spd(lab, 'h', String(h));
+  // Width: keep the edge (or center) that faces the line — centered chips stay centered,
+  // chips left of the line keep their right edge, chips right of it keep their left edge.
+  const prevW = parseFloat(gpd(lab, 'w'));
+  const ax = gpd(lab, 'ax') || 'left';
+  if (prevW && Math.abs(w - prevW) > 0.5 && ax !== 'left') {
+    lab.x = Math.round(lab.x - (w - prevW) * (ax === 'center' ? 0.5 : 1));
+    moved = true;
+  }
+  spd(lab, 'w', String(w));
+  const h0 = parseFloat(gpd(lab, 'h0'));
+  if (!h0 || h < h0) spd(lab, 'h0', String(h));
+  if (moved) {
+    // tell the connector this was us, not a drag
+    try {
+      const cid = gpd(lab, LABEL_KEY);
+      if (cid) figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = centerOf(lab); writeData(v, d); } });
+    } catch (e) { /* ignore */ }
+    if (tipLabel && tipLabel.id === lab.id) positionTip();
+  }
+  return moved;
+}
+
+// Chip: blue pill with white text (same as the IF tag on the decision card).
+function buildChip() {
+  const lab = figma.createFrame();
+  lab.name = 'Label';
+  lab.layoutMode = 'HORIZONTAL';
+  lab.primaryAxisSizingMode = 'AUTO';
+  lab.counterAxisSizingMode = 'AUTO';
+  lab.primaryAxisAlignItems = 'CENTER';
+  lab.counterAxisAlignItems = 'CENTER';
+  lab.paddingLeft = lab.paddingRight = 10;
+  lab.paddingTop = lab.paddingBottom = 4;
+  lab.cornerRadius = 999;
+  lab.clipsContent = false;
+  lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
+  lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
+  lab.strokeWeight = 1;
+  const t = figma.createText();
+  t.name = 'Label text';
+  t.fontName = LABEL_BOLD;
+  t.fontSize = 12;
+  t.fills = [{ type: 'SOLID', color: WHITE }];
+  t.textAutoResize = 'WIDTH_AND_HEIGHT';
+  lab.appendChild(t);
+  return lab;
+}
+
+// Block: dark decision card — IF tag + the label as the question.
+function buildBlock() {
+  const lab = figma.createFrame();
+  lab.name = 'Label · Block';
+  lab.layoutMode = 'VERTICAL';
+  lab.resize(BLOCK_WIDTH, 80);              // resize first — it resets sizing modes
+  lab.counterAxisSizingMode = 'FIXED';      // fixed width
+  lab.primaryAxisSizingMode = 'AUTO';       // height hugs the question
+  lab.counterAxisAlignItems = 'MIN';
+  lab.paddingLeft = lab.paddingRight = 20;
+  lab.paddingTop = lab.paddingBottom = 16;
+  lab.itemSpacing = 10;
+  lab.cornerRadius = 16;
+  lab.clipsContent = false;
+  lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
+  lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  lab.strokeWeight = 1;
+  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  const tag = buildChip();
+  tag.name = 'Tag';
+  tag.counterAxisSizingMode = 'FIXED';
+  tag.resize(34, 24);
+  tag.primaryAxisSizingMode = 'AUTO';
+  tag.paddingTop = tag.paddingBottom = 0;
+  tag.cornerRadius = 12;
+  const tagText = tag.findOne(n => n.type === 'TEXT');
+  tagText.name = 'Tag text';
+  tagText.fontName = LABEL_FONT;
+  tagText.fontSize = 13;
+  tagText.characters = 'IF';
+  lab.appendChild(tag);
+  const t = figma.createText();
+  t.name = 'Label text';
+  t.fontName = LABEL_BOLD;
+  t.fontSize = 17;
+  t.lineHeight = { unit: 'PERCENT', value: 125 };
+  t.fills = [{ type: 'SOLID', color: WHITE }];
+  t.textAutoResize = 'HEIGHT';
+  t.resize(BLOCK_WIDTH - 40, Math.max(1, t.height));   // give it a width before it fills the card
+  lab.appendChild(t);
+  t.layoutSizingHorizontal = 'FILL';
+  applyTone(lab, '');   // default IF tag
+  return lab;
+}
+// Bring any earlier IF block (older Freeflow dark card, or the yellow card) to the Toolkit Decision Card spec.
+function styleIfBlock(lab, tone) {
+  const inner = lab && lab.type === 'GROUP' ? lab.children[0] : lab;
+  if (!inner || inner.type !== 'FRAME') return;
+  setPaints(inner, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]);
+  setPaints(inner, 'strokes', [{ type: 'SOLID', color: WHITE, opacity: 0.12 }]);
+  setNum(inner, 'strokeWeight', 1);
+  setNum(inner, 'cornerRadius', 16);
+  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }]);
+  const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
+  if (t) { try { setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE }]); if (t.fontSize !== 17) t.fontSize = 17; } catch (e) { /* font not loaded */ } }
+  const tag = inner.findOne(n => n.name === 'Tag');
+  if (tag) { setNum(tag, 'cornerRadius', 12); if (tag.height !== 24) { tag.paddingTop = tag.paddingBottom = 0; tag.counterAxisSizingMode = 'FIXED'; tag.resize(tag.width, 24); tag.primaryAxisSizingMode = 'AUTO'; } }
+  if (tone !== undefined) applyTone(lab, tone);
+}
+
+// ---------- label style tooltip (on canvas, next to a selected label) ----------
+// Two option pills, each its own Group (so one click selects the option and no
+// frame names show on the canvas).
+async function removeTip() {
+  const nodes = tipNodes; tipNodes = []; tipIds = new Set(); tipLabel = null; tipConnector = null; tipAt = null; tipDiamond = null; tipLayout = null; tipSig = '';
+  nodes.forEach(n => { try { if (alive(n)) n.remove(); } catch (e) { /* ignore */ } });
+  sweepTips();
+}
+
+// Remove any pills on the page that aren't the ones currently shown (left over from an
+// interrupted run, a crash, or a reload) so nothing floats around that can't be closed.
+function sweepTips() {
+  try {
+    tagged(figma.currentPage, TIP_KEY)
+      .forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); });
+  } catch (e) { /* ignore */ }
+}
+let tipBusy = false;   // showTip is async — never build two sets at once
+
+let tipConnector = null;          // connector the pills belong to
+let tipAt = null;                 // point on the line where the pills sit (absolute)
+let diamondIds = new Set();       // decision diamonds on this page
+const lastDiamondInfo = {};       // diamond id → its last pluginData (to clean up its block after delete)
+let lastSelIds = [];              // previous selection (diamond → click a line links it)
+
+// Show the Chip / Block statement pills for a connector: next to its label, or at the
+// middle of the line when it has no label yet.
+async function showTip(c) {
+  if (tipBusy) return;
+  tipBusy = true;
+  try { await showTipInner(c); } finally { tipBusy = false; sweepTips(); }
+}
+// Selection options: row 1 = the type pills (Chip / Block statement / Diamond statement),
+// row 2 = a black toolbar (like Figma's / the Freeflow panel's) with the flow colors + Dotted.
+// Every option is its own Group (one click selects it, no frame names); the bar behind is inert.
+const UI_BRAND = { r: 0x0D / 255, g: 0x99 / 255, b: 1 };
+const TB_BG = { r: 0x1E / 255, g: 0x1E / 255, b: 0x1E / 255 };
+const TB_DIV = { r: 0x44 / 255, g: 0x44 / 255, b: 0x44 / 255 };
+let tipDiamond = null;            // diamond the toolbar belongs to (diamond toolbar)
+let tipLayout = null, tipSig = '';
+
+function tipData(g) { try { return JSON.parse(gpd(g, TIP_KEY)); } catch (e) { return {}; } }
+
+// Row 1 pill — the original styling.
+function tipPill(parent, name, on, data) {
+  const o = figma.createFrame();
+  o.name = name;
+  o.layoutMode = 'HORIZONTAL'; o.primaryAxisSizingMode = 'AUTO'; o.counterAxisSizingMode = 'AUTO';
+  o.paddingLeft = o.paddingRight = 10; o.paddingTop = o.paddingBottom = 5;
+  o.cornerRadius = 8;
+  o.fills = [{ type: 'SOLID', color: on ? CHIP_FILL : BLOCK_FILL }];
+  o.strokes = [{ type: 'SOLID', color: on ? CHIP_STROKE : WHITE, opacity: on ? 1 : 0.12 }];
+  o.strokeWeight = 1;
+  o.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 2 }, radius: 8, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  const t = figma.createText();
+  t.fontName = LABEL_FONT; t.fontSize = 11;
+  t.characters = (on ? '✓ ' : '+ ') + name;
+  t.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.8 }];
+  o.appendChild(t);
+  parent.appendChild(o);
+  const g = figma.group([o], parent);
+  g.name = 'Freeflow · ' + name;
+  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 0 }, data)));
+  return g;
+}
+// Toolbar segment (text) and swatch (dot) — styled for the black bar.
+function tbSegment(parent, label, on, data) {
+  const o = figma.createFrame();
+  o.name = label;
+  o.layoutMode = 'HORIZONTAL'; o.primaryAxisSizingMode = 'AUTO'; o.counterAxisSizingMode = 'FIXED';
+  o.resize(10, 24);
+  o.counterAxisAlignItems = 'CENTER';
+  o.paddingLeft = o.paddingRight = 8;
+  o.cornerRadius = 4;
+  const t = figma.createText();
+  t.fontName = LABEL_FONT; t.fontSize = 11; t.characters = label;
+  o.appendChild(t);
+  parent.appendChild(o);
+  const g = figma.group([o], parent);
+  g.name = 'Freeflow · ' + label;
+  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 1 }, data)));
+  tbRestyle(g, on);
+  return g;
+}
+function tbSwatch(parent, name, hex, on, data) {
+  const cell = figma.createFrame();
+  cell.name = name;
+  cell.resize(24, 24);
+  cell.cornerRadius = 4;
+  cell.fills = [];
+  const dot = figma.createEllipse();
+  dot.resize(14, 14); dot.x = 5; dot.y = 5;
+  dot.fills = [{ type: 'SOLID', color: hexToRgb(hex) }];
+  dot.strokeAlign = 'OUTSIDE';
+  cell.appendChild(dot);
+  parent.appendChild(cell);
+  const g = figma.group([cell], parent);
+  g.name = 'Freeflow · ' + name;
+  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 1 }, data)));
+  tbRestyle(g, on);
+  return g;
+}
+// Solid / dashed line segment — same icons as the panel's line style control.
+function tbLineSeg(parent, dashed, on, data) {
+  const o = figma.createFrame();
+  o.name = dashed ? 'Dashed line' : 'Solid line';
+  o.resize(30, 24);
+  o.cornerRadius = 4;
+  const v = figma.createVector();
+  v.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 18 0' }];
+  v.strokeWeight = 1.5;
+  v.strokeCap = 'NONE';
+  if (dashed) v.dashPattern = [3, 2.5];
+  o.appendChild(v);
+  v.x = 6; v.y = 12;
+  parent.appendChild(o);
+  const g = figma.group([o], parent);
+  g.name = 'Freeflow · ' + o.name;
+  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 1, icon: 1 }, data)));
+  tbRestyle(g, on);
+  return g;
+}
+// Alignment segment — same icons as the panel's label position control.
+// The line is drawn white, the chip as a small white block beside / on it.
+const ALIGN_OPTS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom']];
+function tbAlignSeg(parent, pos, name, on, data) {
+  const o = figma.createFrame();
+  o.name = name;
+  o.resize(30, 24);
+  o.cornerRadius = 4;
+  const ln = figma.createVector();
+  const rc = figma.createRectangle();
+  rc.cornerRadius = 1.5;
+  const vertLine = pos === 'left' || pos === 'center' || pos === 'right';
+  if (vertLine) {
+    ln.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 0 14' }];
+    rc.resize(pos === 'center' ? 10 : 8, 6);
+    const lx = pos === 'left' ? 19 : pos === 'right' ? 11 : 15;
+    o.appendChild(ln); ln.x = lx; ln.y = 5;
+    o.appendChild(rc); rc.y = 9; rc.x = pos === 'left' ? 9 : pos === 'right' ? 13 : 10;
+  } else {
+    ln.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 18 0' }];
+    rc.resize(10, 5);
+    o.appendChild(ln); ln.x = 6; ln.y = pos === 'top' ? 16 : 8;
+    o.appendChild(rc); rc.x = 10; rc.y = pos === 'top' ? 8 : 11;
+  }
+  ln.strokeWeight = 1.5; ln.strokeCap = 'NONE';
+  parent.appendChild(o);
+  const g = figma.group([o], parent);
+  g.name = 'Freeflow · Align ' + name;
+  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 2, icon: 1 }, data)));
+  tbRestyle(g, on);
+  return g;
+}
+// Restyle one toolbar option in place (no rebuild).
+function tbRestyle(g, on) {
+  const inner = alive(g) && g.children[0];
+  if (!inner || !inner.children || !inner.children[0]) return;
+  const k = inner.children[0];
+  if (k.type === 'VECTOR' || k.type === 'RECTANGLE') {
+    inner.fills = on ? [{ type: 'SOLID', color: UI_BRAND }] : [];
+    inner.children.forEach(c => {
+      if (c.type === 'VECTOR') c.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.7 }];
+      else if (c.type === 'RECTANGLE') c.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.7 }];
+    });
+  } else if (k.type === 'TEXT') {
+    inner.fills = on ? [{ type: 'SOLID', color: UI_BRAND }] : [];
+    k.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.85 }];
+  } else {
+    k.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.2 }];
+    k.strokeWeight = on ? 2 : 1;
+  }
+}
+// The black bar behind the toolbar options (dividers between groups of options).
+function tbLayout(parent, items, breaks) {
+  const PAD = 4, GAP = 2, DIV = 9;
+  let w = PAD;
+  const xs = items.map((g, i) => { if (breaks.indexOf(i) !== -1) w += DIV; const x = w; w += g.width + GAP; return x; });
+  w = w - GAP + PAD;
+  const bar = figma.createFrame();
+  bar.name = 'Toolbar';
+  bar.resize(w, 32);
+  bar.cornerRadius = 8;
+  bar.fills = [{ type: 'SOLID', color: TB_BG }];
+  bar.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.25 }, offset: { x: 0, y: 2 }, radius: 8, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  breaks.forEach(i => { const ln = figma.createRectangle(); ln.resize(1, 16); ln.x = xs[i] - DIV / 2 - 0.5; ln.y = 8; ln.fills = [{ type: 'SOLID', color: TB_DIV }]; bar.appendChild(ln); });
+  parent.appendChild(bar);
+  const bg = figma.group([bar], parent);
+  bg.name = 'Freeflow · Toolbar';
+  spd(bg, TIP_KEY, JSON.stringify({ row: 'bar' }));
+  const idx = Math.min(...items.map(g => parent.children.indexOf(g)));
+  parent.insertChild(idx, bg);   // under the options
+  return { bg, xs, w, items };
+}
+
+async function showTipInner(c) {
+  const d = alive(c) ? readData(c) : null;
+  if (!d) return;
+  const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  const hasLabel = alive(lab);
+  const st = Object.assign({}, DEFAULTS, d.style);
+  const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
+  const sig = 'line|' + c.id + '|' + current + '|' + (st.tone || '') + '|' + !!st.dashed + '|' + (st.labelPos || 'center');
+  if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
+  await removeTip();
+  await figma.loadFontAsync(LABEL_FONT);
+  const parent = hasLabel ? lab.parent : c.parent;
+  const pills = [['chip', 'Chip'], ['block', 'Block statement'], ['diamond', 'Diamond statement']]
+    .map(([val, name]) => tipPill(parent, name, val === current, { c: c.id, style: val, cur: current }));
+  const cur = (st.tone || '').toUpperCase();
+  const items = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, cur === hex, { c: c.id, color: hex }));
+  items.push(tbLineSeg(parent, false, !st.dashed, { c: c.id, dashed: false }));
+  items.push(tbLineSeg(parent, true, !!st.dashed, { c: c.id, dashed: true }));
+  const bars = [tbLayout(parent, items, [FLOW_COLORS.length])];
+  // Row 3 (only when the line has a chip): where the chip sits relative to the line.
+  if (current === 'chip') {
+    const pos = st.labelPos || 'center';
+    const al = ALIGN_OPTS.map(([v, name]) => tbAlignSeg(parent, v, name, v === pos, { c: c.id, pos: v }));
+    bars.push(tbLayout(parent, al, [3]));
+  }
+  tipNodes = pills.slice();
+  bars.forEach(b => { tipNodes.push(b.bg); tipNodes.push(...b.items); });
+  tipIds = new Set(tipNodes.map(g => g.id));
+  tipLayout = { pills, bars }; tipSig = sig;
+  tipConnector = c; tipDiamond = null;
+  tipLabel = hasLabel ? lab : null;
+  positionTip();
+}
+
+// Diamond (or its block) selected → black color bar above the block.
+async function showDiamondTip(dia) {
+  if (tipBusy) return;
+  tipBusy = true;
+  try {
+    let info = {}; try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { /* none */ }
+    const sig = 'dia|' + dia.id + '|' + (info.tone || '');
+    if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { positionTip(); return; }
+    await removeTip();
+    await figma.loadFontAsync(LABEL_FONT);
+    const parent = dia.parent;
+    const cur = (info.tone || '').toUpperCase();
+    const items = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, cur === hex, { dia: dia.id, color: hex }));
+    const lay = tbLayout(parent, items, []);
+    tipNodes = [lay.bg].concat(items); tipIds = new Set(tipNodes.map(g => g.id));
+    tipLayout = { pills: [], bars: [lay] }; tipSig = sig;
+    tipDiamond = dia; tipConnector = null;
+    const blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+    tipLabel = alive(blk) ? blk : dia;
+    positionTip();
+  } finally { tipBusy = false; sweepTips(); }
+}
+
+// After a color / dotted change: update the open options so they stay open.
+async function refreshToolbar() {
+  if (!tipNodes.length || !tipNodes.every(alive) || !tipLayout) return false;
+  await figma.loadFontAsync(LABEL_FONT);
+  const items = [].concat(...tipLayout.bars.map(b => b.items));
+  if (tipDiamond) {
+    let info = {}; try { info = JSON.parse(gpd(tipDiamond, DIAMOND_KEY)); } catch (e) { /* none */ }
+    const cur = (info.tone || '').toUpperCase();
+    items.forEach(g => tbRestyle(g, tipData(g).color === cur));
+    tipSig = 'dia|' + tipDiamond.id + '|' + (info.tone || '');
+    return true;
+  }
+  if (!alive(tipConnector)) return false;
+  const d = readData(tipConnector); if (!d) return false;
+  const st = Object.assign({}, DEFAULTS, d.style);
+  const cur = (st.tone || '').toUpperCase();
+  items.forEach(g => {
+    const td = tipData(g);
+    if (td.color) tbRestyle(g, td.color === cur);
+    else if (td.dashed !== undefined) tbRestyle(g, td.dashed === !!st.dashed);
+    else if (td.pos) tbRestyle(g, td.pos === (st.labelPos || 'center'));
+  });
+  const current = tipLayout.pills.length ? (tipData(tipLayout.pills[0]).cur || '') : '';
+  tipSig = 'line|' + tipConnector.id + '|' + current + '|' + (st.tone || '') + '|' + !!st.dashed + '|' + (st.labelPos || 'center');
+  positionTip();
+  return true;
+}
+
+// Pills on top, black toolbars stacked under them, all on one center line. Right of the
+// label, or centered above the line; for a diamond, the bar sits above its block.
+function positionTip() {
+  if (!tipNodes.length || !tipNodes.every(alive) || !tipLayout) return;
+  const GAP = 4;
+  const pills = tipLayout.pills, bars = tipLayout.bars;
+  const pw = pills.reduce((w, g) => w + g.width, 0) + GAP * Math.max(0, pills.length - 1);
+  const ph = pills.reduce((h, g) => Math.max(h, g.height), 0);
+  const totalH = (pills.length ? ph + GAP : 0) + bars.reduce((h, b) => h + b.bg.height, 0) + GAP * Math.max(0, bars.length - 1);
+  let left, top, parent, centered;
+  if (alive(tipLabel)) {
+    parent = tipLabel.parent;
+    if (tipDiamond) { centered = true; left = tipLabel.x + tipLabel.width / 2; top = tipLabel.y - totalH - 8; }
+    else { centered = false; left = tipLabel.x + tipLabel.width + 8; top = tipLabel.y + tipLabel.height / 2 - totalH / 2; }
+  } else if (alive(tipConnector)) {
+    const d = readData(tipConnector);
+    if (!d || !d.mid) return;
+    parent = tipConnector.parent;
+    const off = parentOffset(parent);
+    const at = pointOnLineInView(d);
+    tipAt = { x: at.x, y: at.y };
+    centered = true; left = at.x - off.x; top = at.y - off.y - totalH - 10;   // above the line
+  } else return;
+  tipNodes.forEach(g => { if (g.parent !== parent) parent.appendChild(g); });
+  const rowW = Math.max(pw, ...bars.map(b => b.w));
+  const cx = centered ? left : left + rowW / 2;
+  let y = Math.round(top);
+  if (pills.length) {
+    let x = Math.round(cx - pw / 2);
+    pills.forEach(g => { g.x = x; g.y = Math.round(y + (ph - g.height) / 2); x += Math.round(g.width + GAP); });
+    y += Math.round(ph + GAP);
+  }
+  bars.forEach(b => {
+    const bx = Math.round(cx - b.w / 2);
+    b.bg.x = bx; b.bg.y = y;
+    b.items.forEach((g, i) => { g.x = bx + b.xs[i]; g.y = Math.round(y + (b.bg.height - g.height) / 2); });
+    y += Math.round(b.bg.height + GAP);
+  });
+}
+
+// Figma can clear the selection for a moment on mouse-down before it selects what you
+// clicked, so the options are removed a beat later — only if nothing of ours is selected then.
+let tipRemovalTimer = null;
+function cancelTipRemoval() { if (tipRemovalTimer) { clearTimeout(tipRemovalTimer); tipRemovalTimer = null; } }
+function scheduleTipRemoval() {
+  cancelTipRemoval();
+  tipRemovalTimer = setTimeout(() => {
+    tipRemovalTimer = null;
+    const now = figma.currentPage.selection;
+    if (now.some(n => tipChoice(n) || isTip(n) || isConnector(n) || isLabel(n) || isLabelPart(n))) return;
+    removeTip();
+  }, 600);
+}
+
+// Figma doesn't give plugins the click position, so put the pills on the part of the line
+// you're looking at: the point on the line closest to the center of the visible canvas.
+function pointOnLineInView(d) {
+  const pts = d.pts && d.pts.length > 1 ? d.pts : null;
+  if (!pts) return d.mid;
+  const vc = figma.viewport.center, vb = figma.viewport.bounds;
+  const clampX = x => Math.max(vb.x + 40, Math.min(vb.x + vb.width - 40, x));
+  const clampY = y => Math.max(vb.y + 40, Math.min(vb.y + vb.height - 40, y));
+  const target = { x: clampX(vc.x), y: clampY(vc.y) };
+  let best = d.mid, bestD = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / len2)) : 0;
+    const q = { x: a.x + dx * t, y: a.y + dy * t };
+    const dist = Math.hypot(q.x - target.x, q.y - target.y);
+    if (dist < bestD) { bestD = dist; best = q; }
+  }
+  return best;
+}
+
+// ---------- diamond statement ----------
+// Splits line A → B at a point: a small decision diamond goes on the line (A → ◆ → B) and the
+// block statement sits above it as the question. The diamond is a real object, so other lines
+// can start from it (select the diamond, then click a line — or Shift-click an object).
+async function makeDiamond(c, at) {
+  const d = readData(c);
+  if (!d) return null;
+  const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+  if (!alive(a) || !alive(b)) return null;
+  const P = at || d.mid;
+  const parent = c.parent, off = parentOffset(parent);
+  await figma.loadFontAsync(LABEL_FONT);
+  await figma.loadFontAsync(LABEL_BOLD);
+
+  // Same shape as the Toolkit's flow decision diamond (91.5 Flow connectors): a 20×20
+  // sharp-cornered diamond, dark fill, 2px border.
+  const DS = 20, DH = DS / 2;
+  const dia = figma.createVector();
+  dia.name = 'Decision ◆';
+  dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 10 0 L 0 10 L 10 20 L 20 10 L 10 0 Z' }];
+  dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
+  dia.strokes = [{ type: 'SOLID', color: IF_STROKE }];
+  dia.strokeWeight = 2;
+  dia.strokeJoin = 'MITER';
+  parent.appendChild(dia);
+  dia.x = Math.round(P.x - off.x - DH);
+  dia.y = Math.round(P.y - off.y - DH);
+
+  const inner = buildBlock();
+  parent.appendChild(inner);
+  inner.x = dia.x; inner.y = dia.y - 120;   // built near its final spot (no flash)
+  const t = labelTextNode(inner);
+  t.characters = String(d.label || '').trim() || PLACEHOLDER;
+  const blk = figma.group([inner], parent);
+  blk.name = 'Diamond statement';
+  inner.name = 'Block';
+  // Diamond points: left = in, top = block statement, right = main out, bottom = branches.
+  blk.x = Math.round(dia.x + DH - blk.width / 2);
+  blk.y = Math.round(dia.y - 12 - blk.height);
+  spd(blk, BLOCK_FOR_KEY, dia.id);
+  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim() }));
+  diamondIds.add(dia.id);
+  lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+
+  // A → ◆ : this connector, its label text moves into the block.
+  const style = Object.assign({}, DEFAULTS, d.style);
+  d.to = dia.id;
+  d.label = '';
+  delete d.labelSynced;
+  d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
+  c.name = a.name + ' → ' + dia.name;
+  writeData(c, d);
+  await draw(c);
+  // ◆ → B : a new connector in the same style.
+  const keep = settings;
+  settings = Object.assign({}, settings, style, { path: 'elbow', startSide: 'right', startCap: 'NONE', labelStyle: 'chip' });   // elbow out of the right point to the content
+  const savedPending = pendingLabel; pendingLabel = '';
+  try { await connect(dia, b); } finally { settings = keep; pendingLabel = savedPending; }
+
+  // Decision / Elbow: other lines that leave the same source, or run through this spot,
+  // now branch from the diamond's bottom point and elbow over to their targets.
+  const fromId = a.id;
+  for (const id of Array.from(connectorIds)) {
+    if (id === c.id) continue;
+    const o = await figma.getNodeByIdAsync(id);
+    const od = alive(o) ? readData(o) : null;
+    if (!od || od.from === dia.id || od.to === dia.id) continue;
+    const crosses = od.pts && od.pts.length > 1 && distToLine(od.pts, P) <= 6;
+    if (od.from !== fromId && !crosses) continue;
+    if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) break;   // no free point left
+    od.from = dia.id;
+    od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
+    const ob = await figma.getNodeByIdAsync(od.to);
+    o.name = dia.name + ' → ' + (alive(ob) ? ob.name : '');
+    writeData(o, od);
+    await draw(o);
+  }
+  await assignDiamondSides(dia);
+  return { dia, blk, text: labelTextNode(blk) };
+}
+
+function distToLine(pts, P) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(P.x - (a.x + dx * u), P.y - (a.y + dy * u)));
+  }
+  return best;
+}
+
+const DIAMOND_OUTS = ['right', 'bottom', 'top'];   // left is always the way in
+async function diamondOuts(dia) {
+  const out = [];
+  for (const id of connectorsAt(dia.id)) {
+    const o = await figma.getNodeByIdAsync(id);
+    const od = alive(o) ? readData(o) : null;
+    if (od && od.from === dia.id) out.push(o);
+  }
+  return out;
+}
+function notifyFull() { ffNotify('All connections full — this diamond already uses its top, right and bottom points', { timeout: 2500 }); }
+
+// Pick which outgoing line uses the right point and which use the bottom, so they don't
+// overlap: the highest target that sits to the right of the diamond takes the right point
+// (it can run level or step up); everything lower, or to the left, branches from the bottom.
+// Route every way the outgoing lines could use the diamond's points and keep the one with the
+// fewest crossings / overlaps (between the outgoing lines and with the incoming line), then the
+// shortest total length. 1–2 lines choose from right / bottom (block stays on top); 3 lines use
+// top / right / bottom (block moves left).
+async function assignDiamondSides(dia) {
+  const D = box(dia);
+  if (!D) return;
+  const outs = [], ins = [];
+  for (const id of connectorsAt(dia.id)) {
+    const o = await figma.getNodeByIdAsync(id);
+    const od = alive(o) ? readData(o) : null;
+    if (!od) continue;
+    if (od.from === dia.id) {
+      const t = await figma.getNodeByIdAsync(od.to); const tb = alive(t) ? box(t) : null;
+      if (tb) outs.push({ o, od, tb });
+    } else if (od.to === dia.id && od.pts) ins.push(od.pts);
+  }
+  if (!outs.length) { await placeDiamondBlock(dia, 'top'); return; }
+  const pool = outs.length >= 3 ? ['top', 'right', 'bottom'] : ['right', 'bottom'];
+  let best = null;
+  for (const perm of permutations(pool, outs.length)) {
+    const routes = outs.map((e, i) => route(D, e.tb, Object.assign({}, DEFAULTS, e.od.style, { path: 'elbow', startSide: perm[i], endSide: (e.od.style && e.od.style.endSide) || 'left' }), D, e.tb).verts);
+    let cost = 0, len = 0;
+    for (let i = 0; i < routes.length; i++) {
+      len += lineLen(routes[i]);
+      for (let j = i + 1; j < routes.length; j++) cost += crossings(routes[i], routes[j], D);
+      ins.forEach(inp => { cost += crossings(routes[i], inp, D); });
+    }
+    const score = cost * 100000 + len;
+    if (!best || score < best.score) best = { score, perm };
+  }
+  for (let i = 0; i < outs.length; i++) {
+    const e = outs[i], side = best.perm[i];
+    const st = Object.assign({}, DEFAULTS, e.od.style);
+    if (st.startSide === side && st.path === 'elbow' && st.startCap === 'NONE') continue;
+    e.od.style = Object.assign(st, { startSide: side, path: 'elbow', startCap: 'NONE' });
+    e.od.diaSide = side;
+    writeData(e.o, e.od);
+    await draw(e.o);
+  }
+  await placeDiamondBlock(dia, best.perm.indexOf('top') !== -1 ? 'left' : 'top');
+}
+
+function permutations(pool, k) {
+  const out = [];
+  const go = (cur, rest) => { if (cur.length === k) { out.push(cur); return; } rest.forEach((x, i) => go(cur.concat([x]), rest.slice(0, i).concat(rest.slice(i + 1)))); };
+  go([], pool);
+  return out;
+}
+
+// How many times two polylines cross or run on top of each other (ignoring contact at the diamond).
+function crossings(p, q, D) {
+  const nearD = pt => pt.x >= D.x - 2 && pt.x <= D.x + D.w + 2 && pt.y >= D.y - 2 && pt.y <= D.y + D.h + 2;
+  let n = 0;
+  for (let i = 0; i < p.length - 1; i++) for (let j = 0; j < q.length - 1; j++) {
+    const a = p[i], b = p[i + 1], c = q[j], d = q[j + 1];
+    const r = { x: b.x - a.x, y: b.y - a.y }, s = { x: d.x - c.x, y: d.y - c.y };
+    const den = r.x * s.y - r.y * s.x;
+    if (Math.abs(den) < 1e-9) {
+      // Parallel: count it if they're on the same line and overlap by more than a few px.
+      const colinear = Math.abs((c.x - a.x) * r.y - (c.y - a.y) * r.x) < 1e-6;
+      if (!colinear) continue;
+      const horiz = Math.abs(r.x) >= Math.abs(r.y);
+      const [a0, a1] = horiz ? [Math.min(a.x, b.x), Math.max(a.x, b.x)] : [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+      const [c0, c1] = horiz ? [Math.min(c.x, d.x), Math.max(c.x, d.x)] : [Math.min(c.y, d.y), Math.max(c.y, d.y)];
+      if (Math.min(a1, c1) - Math.max(a0, c0) > 4) n++;
+      continue;
+    }
+    const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den, u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+    if (t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999) {
+      const hit = { x: a.x + r.x * t, y: a.y + r.y * t };
+      if (!nearD(hit)) n++;
+    }
+  }
+  return n;
+}
+
+// Keep the diamond's question in its data, so a deleted IF card can come back with its text.
+function rememberBlockText(blk) {
+  try {
+    const t = labelTextNode(blk.type === 'GROUP' ? blk.children[0] : blk);
+    const txt = t ? String(t.characters || '').trim() : '';
+    if (!txt || txt === PLACEHOLDER) return;
+    figma.getNodeByIdAsync(gpd(blk, BLOCK_FOR_KEY)).then(dia => {
+      if (!alive(dia)) return;
+      let info; try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; }
+      if (info.text === txt) return;
+      info.text = txt; spd(dia, DIAMOND_KEY, JSON.stringify(info)); lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+    }).catch(() => {});
+  } catch (e) { /* ignore */ }
+}
+
+// Clicked a diamond whose IF card (block statement) was deleted → build it again: same Toolkit
+// card, the diamond's color, its last question (or the placeholder), placed on top of the diamond
+// (or to its left when a line uses the top point). Returns the card's text node, or null.
+async function restoreDiamondBlock(dia) {
+  let info; try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return null; }
+  const old = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  if (alive(old)) return null;
+  await figma.loadFontAsync(LABEL_FONT);
+  await figma.loadFontAsync(LABEL_BOLD);
+  const parent = dia.parent;
+  const inner = buildBlock();
+  parent.appendChild(inner);
+  inner.x = dia.x; inner.y = dia.y - 120;   // built near its final spot (no flash)
+  const t = labelTextNode(inner);
+  t.characters = String(info.text || '').trim() || PLACEHOLDER;
+  const blk = figma.group([inner], parent);
+  blk.name = 'Diamond statement';
+  inner.name = 'Block';
+  spd(blk, BLOCK_FOR_KEY, dia.id);
+  styleIfBlock(blk, info.tone || '');
+  info.block = blk.id; info.placed = false; info.x = dia.x; info.y = dia.y;
+  spd(dia, DIAMOND_KEY, JSON.stringify(info));
+  lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+  await assignDiamondSides(dia);   // places the card on top, or left if a line uses the top point
+  ffNotify('Freeflow: IF card restored', { timeout: 1500 });
+  return t;
+}
+
+// The block statement sits on top of the diamond — or to its left when a line uses the top point.
+async function placeDiamondBlock(dia, mode) {
+  let info;
+  try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; }
+  const blk = info && info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  if (!alive(blk)) return;
+  if (info.blockPos === mode && info.placed) return;   // leave a block the user has nudged alone
+  const h = dia.width / 2;
+  if (blk.parent !== dia.parent) dia.parent.appendChild(blk);
+  if (mode === 'left') { blk.x = Math.round(dia.x - 12 - blk.width); blk.y = Math.round(dia.y + h - blk.height - 16); }
+  else { blk.x = Math.round(dia.x + h - blk.width / 2); blk.y = Math.round(dia.y - 12 - blk.height); }
+  spd(blk, 'h', String(blk.height));   // placed for this height; later growth goes up
+  info.blockPos = mode; info.placed = true;
+  spd(dia, DIAMOND_KEY, JSON.stringify(info));
+}
+
+// Diamond moved → its block statement moves with it. Diamond deleted → block goes too.
+async function followDiamonds(ids) {
+  for (const id of Array.from(ids || diamondIds)) {
+    const dia = await figma.getNodeByIdAsync(id);
+    let info = null;
+    try { info = alive(dia) ? JSON.parse(gpd(dia, DIAMOND_KEY)) : null; } catch (e) { info = null; }
+    const blk = info && info.block ? await figma.getNodeByIdAsync(info.block) : null;
+    if (!alive(dia)) {
+      diamondIds.delete(id);
+      // Block statement and every line in or out of the diamond go with it.
+      for (const cid of connectorsAt(id)) {
+        const cn = await figma.getNodeByIdAsync(cid);
+        const cd = alive(cn) ? readData(cn) : null;
+        if (cd && (cd.from === id || cd.to === id)) removeConnector(cn, cd);
+      }
+      const blkGone = await figma.getNodeByIdAsync((() => { try { return JSON.parse(lastDiamondInfo[id] || '{}').block || ''; } catch (e) { return ''; } })());
+      if (alive(blkGone)) blkGone.remove();
+      delete lastDiamondInfo[id];
+      continue;
+    }
+    lastDiamondInfo[id] = gpd(dia, DIAMOND_KEY);
+    if (!info) continue;
+    const dx = dia.x - info.x, dy = dia.y - info.y;
+    if ((dx || dy) && alive(blk)) {
+      if (blk.parent !== dia.parent) dia.parent.appendChild(blk);
+      blk.x += dx; blk.y += dy;
+    }
+    if (dx || dy) { info.x = dia.x; info.y = dia.y; spd(dia, DIAMOND_KEY, JSON.stringify(info)); }
+    await assignDiamondSides(dia);
+  }
+}
+
+async function setDiamondTone(dia, tone) {
+  let info = {}; try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { /* none */ }
+  info.tone = tone;
+  spd(dia, DIAMOND_KEY, JSON.stringify(info));
+  lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+  const tc = toneColors(tone);
+  dia.strokes = [{ type: 'SOLID', color: tc.stroke }];
+  const blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  if (alive(blk)) applyTone(blk, tone);
+}
+
+// Make line `c` start from diamond `dia`.
+async function linkToDiamond(dia, c) {
+  const d = readData(c);
+  if (!d || d.from === dia.id || d.to === dia.id) return false;
+  if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) { notifyFull(); return false; }
+  d.from = dia.id;
+  d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
+  const b = await figma.getNodeByIdAsync(d.to);
+  c.name = dia.name + ' → ' + (alive(b) ? b.name : '');
+  writeData(c, d);
+  await draw(c);
+  await assignDiamondSides(dia);
+  ffNotify('Linked to the diamond', { timeout: 1500 });
+  return true;
+}
+
+// If the clicked node is (inside) a tooltip option, return { c, style }.
+function tipChoice(n) {
+  let p = n;
+  while (p && p.type !== 'PAGE') {
+    if (isTip(p)) { try { const td = JSON.parse(gpd(p, TIP_KEY)); if (td.style || td.color || td.pos || td.dashed !== undefined) return td; /* the bar itself has no action */ } catch (e) { return null; } }
+    p = p.parent;
+  }
+  return null;
+}
+
+async function setLabelStyle(connectorId, style, at) {
+  const c = await figma.getNodeByIdAsync(connectorId);
+  const d = alive(c) ? readData(c) : null;
+  if (!d) return null;
+  d.style = Object.assign({}, DEFAULTS, d.style, { labelStyle: style });
+  if (!String(d.label || '').trim()) {
+    d.label = PLACEHOLDER; delete d.labelSynced; placeholderFor = c.id;
+    if (at) d.placeAt = at;   // new label appears where the pills were on the line
+  }
+  writeData(c, d);
+  await draw(c);
+  const nd = readData(c);
+  return nd && nd.labelId ? await figma.getNodeByIdAsync(nd.labelId) : null;
+}
+
+// ---------- quick label: click a line → its label text is selected → press Enter to type ----------
+// Plugins can't listen for keys on the canvas, but Figma starts editing a selected text
+// layer when you press Enter. So selecting one connector selects its label text, adding a
+// "Label" placeholder chip if it has none. An untouched placeholder is removed again.
+// Selection left the placeholder label: keep what was typed, or remove an untouched placeholder.
+async function settlePlaceholder(sel) {
+  if (!placeholderFor) return;
+  const c = await figma.getNodeByIdAsync(placeholderFor);
+  const d = alive(c) ? readData(c) : null;
+  if (!d) { placeholderFor = null; return; }
+  const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  if (alive(lab) && sel.some(n => n.id === lab.id || (lab.findOne && lab.findOne(x => x.id === n.id)))) return;   // still on it
+  // Still working with this line (selected it again, or clicked one of its toolbar options) → keep waiting.
+  if (sel.some(n => n.id === c.id || tipChoice(n) || isTip(n))) return;
+  placeholderFor = null;
+  const t = alive(lab) ? labelTextNode(lab) : null;
+  const typed = t ? t.characters.trim() : '';
+  // A chip that was moved or aligned is kept even if nothing was typed yet.
+  d.label = typed && (typed !== PLACEHOLDER || d.keepLabel) ? typed : '';
+  delete d.labelSynced;
+  writeData(c, d);
+  await draw(c);   // recenters the chip on the line, or removes it
+}
+
+// ---------- reattach after a frame is replaced ----------
+// Each end of a line remembers what it was attached to (name, layer path inside its screen,
+// position). If that object disappears — the screen was replaced, pasted over, or an instance
+// was swapped — the line reattaches to the matching object in the new frame.
+const ORPHAN_MS = 60000;   // a line whose end can't be found yet waits (hidden) this long
+function topOf(n) { let p = n; while (p.parent && p.parent.type !== 'PAGE' && p.parent.type !== 'SECTION') p = p.parent; return p; }
+function namePath(n, top) { const a = []; let p = n; while (p && p !== top && p.type !== 'PAGE') { a.unshift(p.name); p = p.parent; } return a.join('/'); }
+function fingerprint(n) {
+  const b = box(n); if (!b) return null;
+  const top = topOf(n), tb = box(top) || b;
+  return { name: n.name, type: n.type, path: namePath(n, top), topName: top.name, isTop: top === n, topId: top.id, ours: isDiamond(n),
+    abs: b, top: tb, rel: { x: b.x - tb.x, y: b.y - tb.y } };
+}
+function iou(a, b) {
+  const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y), x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return i ? i / (a.w * a.h + b.w * b.h - i) : 0;
+}
+function relocate(fp, avoid) {
+  if (!fp || fp.ours) return null;
+  const page = figma.currentPage;
+  let best = null, bestScore = Infinity;
+  const consider = n => {
+    if (!alive(n) || avoid.has(n.id) || isOurs(n) || isDiamond(n)) return;
+    const b = box(n); if (!b) return;
+    const top = topOf(n), tb = box(top) || b;
+    const sameName = n.name === fp.name;
+    let score;
+    if (sameName && !fp.isTop && namePath(n, top) === fp.path && (top.id === fp.topId || iou(tb, fp.top) > 0.3)) {
+      // same object inside a replacement screen: closest to its old spot within the screen
+      score = Math.hypot(b.x - tb.x - fp.rel.x, b.y - tb.y - fp.rel.y) + Math.hypot(tb.x - fp.top.x, tb.y - fp.top.y) * 0.1 + (top.name === fp.topName ? 0 : 50);
+    } else if ((sameName || fp.isTop) && iou(b, fp.abs) > 0.6) {
+      score = 300 + (1 - iou(b, fp.abs)) * 100 + (sameName ? 0 : 50);   // something new in the same spot
+    } else if (sameName && n.type === fp.type && Math.hypot(b.x - fp.abs.x, b.y - fp.abs.y) < 120) {
+      score = 500 + Math.hypot(b.x - fp.abs.x, b.y - fp.abs.y);
+    } else return;
+    if (score < bestScore) { bestScore = score; best = n; }
+  };
+  const types = Array.from(new Set(['FRAME', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET', 'GROUP', 'SECTION', 'TEXT', 'RECTANGLE', 'ELLIPSE', 'VECTOR', 'POLYGON', 'STAR', 'LINE', 'BOOLEAN_OPERATION', fp.type]));
+  try { page.findAllWithCriteria({ types }).forEach(n => { if (n.name === fp.name) consider(n); }); } catch (e) { /* ignore */ }
+  if (fp.isTop) {
+    // a replacement screen may have a new name: look at top-level frames in the same spot
+    const tops = [];
+    page.children.forEach(n => { if (n.type === 'SECTION') tops.push(...n.children); else tops.push(n); });
+    tops.forEach(consider);
+  }
+  return best;
+}
+async function setConnectorHidden(v, d, hidden) {
+  if (v.visible === !hidden) return;
+  v.visible = !hidden;
+  const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  if (alive(lab)) lab.visible = !hidden;
+}
+// An end of line `v` is gone: reattach it, or wait hidden for a replacement, then give up.
+async function handleMissing(v, d, a, b) {
+  const aOk = alive(a) && box(a), bOk = alive(b) && box(b);
+  const avoid = new Set([d.from, d.to]);
+  const na = aOk ? a : relocate(d.fa, avoid);
+  const nb = bOk ? b : relocate(d.fb, avoid);
+  if (na && nb && na.id !== nb.id) {
+    d.from = na.id; d.to = nb.id;
+    delete d.orphanSince; orphanIds.delete(v.id);
+    v.name = na.name + ' → ' + nb.name;
+    writeData(v, d);
+    await setConnectorHidden(v, d, false);
+    await draw(v);
+    return true;
+  }
+  if (!d.orphanSince) {
+    d.orphanSince = Date.now();
+    writeData(v, d);
+    await setConnectorHidden(v, d, true);
+    orphanIds.add(v.id);
+    setTimeout(() => { pendingIds.add(v.id); schedule(); }, ORPHAN_MS + 500);   // check again once the wait is over
+  } else if (Date.now() - d.orphanSince > ORPHAN_MS) {
+    removeConnector(v, d);
+  }
+  return false;
+}
+
+function removeConnector(v, d) {
+  linePts.delete(v.id);
+  d = d || readData(v);
+  if (d && d.labelId) {
+    figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
+  }
+  connectorIds.delete(v.id); orphanIds.delete(v.id);
+  if (alive(v)) v.remove();
+}
+
+// ---------- connector ops ----------
+async function findExisting(fromId, toId) {
+  for (const id of connectorIds) {
+    const n = await figma.getNodeByIdAsync(id);
+    const d = alive(n) ? readData(n) : null;
+    if (d && d.from === fromId && d.to === toId) return n;
+  }
+  return null;
+}
+
+async function connect(a, b) {
+  if (!a || !b || a.id === b.id) return null;
+  const existing = await findExisting(a.id, b.id);
+  // A diamond has three ways out (right, bottom, top). A new one takes the free point; none left → stop.
+  if (!existing && isDiamond(a) && (await diamondOuts(a)).length >= DIAMOND_OUTS.length) { notifyFull(); return null; }
+  if (existing) {
+    const d = readData(existing);
+    d.style = Object.assign(styleOf(settings), { labelStyle: (d.style && d.style.labelStyle) || 'chip', tone: (d.style && d.style.tone) || '' });
+    writeData(existing, d);
+    await draw(existing);
+    lastConnectorId = existing.id;
+    return existing;
+  }
+  const v = figma.createVector();
+  v.name = a.name + ' → ' + b.name;
+  chooseParent(a, b).appendChild(v);
+  const data = { from: a.id, to: b.id, style: styleOf(settings) };
+  if (pendingLabel.trim()) { data.label = pendingLabel.trim(); pendingLabel = ''; }
+  writeData(v, data);
+  try { v.setRelaunchData({ open: 'Restyle or relabel this connector' }); } catch (e) { /* ignore */ }
+  connectorIds.add(v.id);
+  await draw(v);
+  lastConnectorId = v.id;
+  if (isDiamond(a)) await assignDiamondSides(a);   // routes it out of the right free point
+  return v;
+}
+
+async function selectedConnectors() {
+  const out = []; const seen = new Set();
+  for (const n of figma.currentPage.selection) {
+    let c = null;
+    if (isConnector(n)) c = n;
+    else {
+      let p = n;
+      while (p && p.type !== 'PAGE' && !isLabel(p)) p = p.parent;
+      if (p && p.type !== 'PAGE') c = await figma.getNodeByIdAsync(gpd(p, LABEL_KEY));
+    }
+    if (alive(c) && !seen.has(c.id)) { seen.add(c.id); out.push(c); }
+  }
+  if (!out.length) { const c = await lastDrawnTarget(); if (c) out.push(c); }
+  return out;
+}
+
+// Right after a Shift-click draw, the two objects are still selected (not the connector).
+// Treat that just-drawn connector as the one being edited, so changing Start / End,
+// path, caps etc. in the panel redraws it.
+async function lastDrawnTarget() {
+  if (!lastConnectorId) return null;
+  const c = await figma.getNodeByIdAsync(lastConnectorId);
+  const d = alive(c) ? readData(c) : null;
+  if (!d) { lastConnectorId = null; return null; }
+  const ids = figma.currentPage.selection.map(n => n.id);
+  return (ids.indexOf(d.from) !== -1 && ids.indexOf(d.to) !== -1) ? c : null;
+}
+
+// Connectors the arrow keys act on (via Hammerspoon): connectors selected on the canvas
+// itself, or the one just drawn. A selected label or its text doesn't count, so typing in
+// a label never gets hijacked.
+async function arrowTargets() {
+  const out = [];
+  for (const n of figma.currentPage.selection) if (isConnector(n)) out.push(n);
+  if (!out.length) { const c = await lastDrawnTarget(); if (c) out.push(c); }
+  return out;
+}
+
+// Hold ⌥ (via Hammerspoon) with a connector selected, then click another frame or layer:
+// the connector's end moves there. Keeps working for more clicks while ⌥ is held.
+let retargetIds = null;
+async function setRetarget(on) {
+  retargetIds = on ? (await arrowTargets()).map(c => c.id) : null;
+  if (retargetIds && !retargetIds.length) retargetIds = null;
+}
+async function retargetTo(target) {
+  const cons = [];
+  for (const id of retargetIds || []) { const c = await figma.getNodeByIdAsync(id); if (alive(c)) cons.push(c); }
+  let moved = 0;
+  for (const c of cons) {
+    const d = readData(c);
+    if (!d || d.from === target.id || d.to === target.id) continue;
+    const from = await figma.getNodeByIdAsync(d.from);
+    d.to = target.id;
+    delete d.fb;
+    if (isDiamond(target)) d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', endSide: 'left', endCap: 'NONE' });   // into the diamond's left point
+    if (alive(from)) {
+      c.name = from.name + ' → ' + target.name;
+      const par = chooseParent(from, target);
+      if (c.parent !== par) par.appendChild(c);
+    }
+    writeData(c, d);
+    await draw(c);
+    moved++;
+  }
+  if (cons.length) figma.currentPage.selection = cons;   // keep the line selected for more edits
+  if (moved) ffNotify('Freeflow: end moved to ' + target.name, { timeout: 1500 });
+}
+
+// Arrow key → Start side, Shift+arrow → End side.
+async function nudgeSide(which, side) {
+  if ((which !== 'start' && which !== 'end') || !SIDES[side]) return;
+  const key = which === 'start' ? 'startSide' : 'endSide';
+  for (const c of await arrowTargets()) {
+    const d = readData(c); if (!d) continue;
+    d.style = Object.assign({}, d.style);
+    d.style[key] = side;
+    writeData(c, d);
+    await draw(c);
+  }
+}
+
+async function orderedNodes() {
+  const out = [];
+  for (const id of order) { const n = await figma.getNodeByIdAsync(id); if (alive(n) && box(n)) out.push(n); }
+  return out;
+}
+
+async function connectSelected() {
+  const nodes = await orderedNodes();
+  if (nodes.length < 2) { ffNotify('Select at least two objects (in the order you want them connected).'); return; }
+  let count = 0;
+  for (let i = 1; i < nodes.length; i++) {
+    const from = settings.mode === 'fan' ? nodes[0] : nodes[i - 1];
+    if (await connect(from, nodes[i])) count++;
+  }
+  ffNotify('Freeflow: drew ' + count + ' connector' + (count === 1 ? '' : 's'));
+}
+
+async function restyleSelected() {
+  const cons = await selectedConnectors();
+  for (const c of cons) {
+    const d = readData(c); if (!d) continue;
+    const keep = d.style && d.style.labelStyle, keepTone = (d.style && d.style.tone) || '';
+    d.style = Object.assign(styleOf(settings), { labelStyle: keep || 'chip', tone: keepTone });
+    if (keepTone && settings.color === DEFAULTS.color) d.style.color = keepTone;   // panel edits don't undo the element color
+    writeData(c, d);
+    await draw(c);
+  }
+  return cons.length;
+}
+
+async function setLabel(text) {
+  const cons = await selectedConnectors();
+  for (const c of cons) {
+    const d = readData(c); if (!d) continue;
+    d.label = text;
+    delete d.labelSynced;   // the panel wins over any canvas edit
+    writeData(c, d);
+    await draw(c);
+  }
+}
+
+async function reverseSelected() {
+  const cons = await selectedConnectors();
+  if (!cons.length) { ffNotify('Select one or more connectors to reverse.'); return; }
+  for (const c of cons) {
+    const d = readData(c); if (!d) continue;
+    const t = d.from; d.from = d.to; d.to = t;
+    const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+    if (alive(a) && alive(b)) c.name = a.name + ' → ' + b.name;
+    writeData(c, d);
+    await draw(c);
+  }
+}
+
+async function deleteSelected() {
+  const cons = await selectedConnectors();
+  const targets = new Set(cons.map(c => c.id));
+  // Also remove connectors attached to selected (non-connector) objects.
+  const picked = new Set(figma.currentPage.selection.filter(n => !isOurs(n)).map(n => n.id));
+  if (picked.size) {
+    for (const id of connectorIds) {
+      const n = await figma.getNodeByIdAsync(id); const d = alive(n) ? readData(n) : null;
+      if (d && (picked.has(d.from) || picked.has(d.to))) targets.add(id);
+    }
+  }
+  let count = 0;
+  for (const id of targets) {
+    const n = await figma.getNodeByIdAsync(id);
+    if (alive(n)) { removeConnector(n); count++; }
+  }
+  ffNotify(count ? 'Removed ' + count + ' connector' + (count === 1 ? '' : 's') : 'Nothing to remove — select connectors or connected objects.');
+}
+
+async function selectAllConnectors() {
+  const nodes = [];
+  for (const id of connectorIds) { const n = await figma.getNodeByIdAsync(id); if (alive(n)) nodes.push(n); }
+  figma.currentPage.selection = nodes;
+}
+
+// ---------- page scanning & live updates ----------
+function scanPage() {
+  const page = figma.currentPage;
+  let cons, labs;
+  try {
+    cons = tagged(page, KEY);
+    labs = tagged(page, LABEL_KEY);
+  } catch (e) {
+    cons = page.findAll(n => gpd(n, KEY) !== '');
+    labs = page.findAll(n => gpd(n, LABEL_KEY) !== '');
+  }
+  connectorIds = new Set(cons.map(n => n.id));
+  linePts.clear();
+  cons.forEach(n => { const d = readData(n); if (d && d.pts) linePts.set(n.id, d.pts); });
+  try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
+  try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
+  labelIds = new Set(labs.map(n => n.id));
+  try { tagged(page, BLOCK_FOR_KEY).forEach(rememberBlockText); } catch (e) { /* ignore */ }   // so a deleted IF card can come back with its question
+  // Bring older IF statements up to the Toolkit card — once per page per session.
+  if (!restyledPages.has(page.id)) try {
+    restyledPages.add(page.id);
+    labs.forEach(n => { if (gpd(n, 'style') === 'block') styleIfBlock(n); });
+    const toneOfBlock = {};
+    Object.values(lastDiamondInfo).forEach(raw => { try { const i = JSON.parse(raw); if (i.block) toneOfBlock[i.block] = i.tone || ''; } catch (e) { /* ignore */ } });
+    tagged(page, BLOCK_FOR_KEY).forEach(n => styleIfBlock(n, toneOfBlock[n.id] || ''));
+  } catch (e) { /* ignore */ }
+}
+
+async function refreshAll(force) {
+  scanPage();
+  let drawn = 0;
+  for (const id of Array.from(connectorIds)) {
+    const v = await figma.getNodeByIdAsync(id);
+    if (!alive(v)) { connectorIds.delete(id); continue; }
+    if (force) { if (await draw(v)) drawn++; }
+  }
+  // Clean up orphaned labels
+  for (const id of Array.from(labelIds)) {
+    const l = await figma.getNodeByIdAsync(id);
+    if (!alive(l)) { labelIds.delete(id); continue; }
+    const owner = await figma.getNodeByIdAsync(gpd(l, LABEL_KEY));
+    if (!alive(owner)) { labelIds.delete(id); l.remove(); }
+  }
+  if (!force) await refreshChanged();
+  return drawn;
+}
+
+// full = check every line (open, page switch). Otherwise only the lines whose ends (or the
+// frames around their ends) moved, resized, were hidden or were deleted since the last pass.
+async function refreshChanged(full = true) {
+  if (refreshing) { refreshAgain = true; if (full) pendingAll = true; return; }
+  refreshing = true;
+  try {
+    const checkAll = full || pendingAll;
+    if (pendingAll && !full) scanPage();   // a line was pasted / restored → pick it up
+    pendingAll = false;
+    if (checkAll || indexDirty || !indexBuilt) await rebuildIndex();
+    const ids = checkAll ? Array.from(connectorIds) : Array.from(pendingIds);
+    pendingIds = new Set();
+    const dias = pendingDiamonds; pendingDiamonds = new Set();
+    const moved = [];
+    for (const id of ids) {
+      if (!connectorIds.has(id)) continue;
+      const v = await figma.getNodeByIdAsync(id);
+      if (!alive(v)) { connectorIds.delete(id); continue; }
+      const d = readData(v);
+      if (!d) { connectorIds.delete(id); continue; }
+      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      if (!alive(a) || !alive(b) || !box(a) || !box(b)) {
+        if (diamondIds.has(d.from) && !alive(a)) dias.add(d.from);
+        if (diamondIds.has(d.to) && !alive(b)) dias.add(d.to);
+        if (!dias.has(d.from) && !dias.has(d.to)) await handleMissing(v, d, a, b);
+        continue;
+      }
+      if (d.orphanSince) { await draw(v); continue; }   // its end came back (e.g. undo)
+      if (!d.fa || !d.fb) { d.fa = fingerprint(a); d.fb = fingerprint(b); writeData(v, d); }
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) {
+        moved.push(v);
+        if (diamondIds.has(d.from)) dias.add(d.from);
+        if (diamondIds.has(d.to)) dias.add(d.to);
+      }
+    }
+    if (checkAll) diamondIds.forEach(id => dias.add(id));
+    if (dias.size) await followDiamonds(dias);   // only diamonds whose own lines moved (or that moved / were deleted)
+    for (const v of moved) {
+      if (!alive(v)) continue;
+      const d = readData(v); if (!d) continue;
+      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) await draw(v);   // the diamond pass may have drawn it already
+    }
+  } catch (e) {
+    console.error('Freeflow refresh error', e);
+  } finally {
+    refreshing = false;
+    if (refreshAgain) { refreshAgain = false; schedule(); }
+  }
+}
+
+const REFRESH_MS = 150;
+function schedule() {
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => { refreshTimer = null; refreshChanged(false).then(postState).catch(err => ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 })); }, REFRESH_MS);
+}
+
+function onNodeChange(e) {
+  // The label the tooltip belongs to moved (dragged, or redrawn) → pills follow it.
+  try {
+    if (alive(tipLabel) && e.nodeChanges.some(c => c.id === tipLabel.id || (c.type !== 'DELETE' && tipLabel.findOne && tipLabel.findOne(n => n.id === c.id)))) positionTip();
+  } catch (err) { /* node gone mid-change — ignore */ }
+  try {
+    const seen = new Set();
+    for (const c of e.nodeChanges) {
+      if (c.type === 'DELETE' || !c.node) continue;
+      let p = c.node;
+      try { while (p && p.type !== 'PAGE' && !isLabel(p) && !isDiamondBlock(p)) p = p.parent; } catch (err) { p = null; }
+      if (p && (isLabel(p) || isDiamondBlock(p)) && !seen.has(p.id)) { seen.add(p.id); anchorLabelGrowth(p); if (isDiamondBlock(p)) rememberBlockText(p); }
+    }
+  } catch (err) { /* ignore */ }
+  // Only moves / resizes / hide / delete of objects a line is attached to (or the frames and
+  // sections around them) matter. Fills, text, plugin data, images, library updates, and
+  // Freeflow's own labels, pills and diamond styling are ignored.
+  let hit = false;
+  for (const c of e.nodeChanges) {
+    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id)) continue;
+    if (c.type === 'PROPERTY_CHANGE') {
+      const props = c.properties || [];
+      if (!props.some(p => GEOM_PROPS.has(p))) continue;
+      const cs = endIndex.get(c.id);
+      if (cs) { cs.forEach(id => pendingIds.add(id)); if (props.indexOf('parent') !== -1) indexDirty = true; hit = true; continue; }
+      // auto layout: a sibling changed size inside a frame that holds an end → the end may have shifted
+      try { const par = c.node && c.node.parent, ps = par && endIndex.get(par.id); if (ps && par.layoutMode && par.layoutMode !== 'NONE') { ps.forEach(id => pendingIds.add(id)); hit = true; } } catch (err) { /* ignore */ }
+    } else if (c.type === 'DELETE') {
+      const cs = endIndex.get(c.id);
+      if (cs) { cs.forEach(id => pendingIds.add(id)); hit = true; }
+      if (diamondIds.has(c.id)) { pendingDiamonds.add(c.id); hit = true; }
+    } else if (c.type === 'CREATE') {
+      const cs = endIndex.get(c.id);   // undo brought an end back
+      if (cs) { cs.forEach(id => pendingIds.add(id)); hit = true; continue; }
+      let isLine = false; try { isLine = !!c.node && gpd(c.node, KEY) !== ''; } catch (err) { /* ignore */ }
+      if (isLine) { pendingAll = true; hit = true; }                                        // a line was pasted / restored
+      else if (orphanIds.size) { orphanIds.forEach(id => pendingIds.add(id)); hit = true; }   // maybe the replacement for a lost end
+    }
+  }
+  if (hit) schedule();
+}
+
+function watch(page) {
+  if (watchedPage) { try { watchedPage.off('nodechange', onNodeChange); } catch (e) { /* ignore */ } }
+  watchedPage = page;
+  page.on('nodechange', onNodeChange);
+}
+
+// ---------- selection tracking ----------
+async function onSelectionChange(snapshot) {
+  const sel = (snapshot || figma.currentPage.selection).filter(n => alive(n));
+  if (retargetIds && sel.length === 1 && !isOurs(sel[0]) && box(sel[0]) && retargetIds.indexOf(sel[0].id) === -1) {
+    await retargetTo(sel[0]);
+    await postState();
+    return;
+  }
+  // Clicked an option in the label-style tooltip → switch chip / block, keep the label selected.
+  if (sel.length === 1) {
+    // A pill that isn't one of the pills we're showing (stale) → just remove it, no action.
+    {
+      let p = sel[0], pill = null;
+      while (p && p.type !== 'PAGE') { if (isTip(p)) { pill = p; break; } p = p.parent; }
+      if (pill && !tipIds.has(pill.id)) {
+        figma.currentPage.selection = [];
+        sweepTips();
+        if (alive(pill)) pill.remove();
+        return;
+      }
+    }
+    const choice = tipChoice(sel[0]);
+    if (choice && choice.dia && choice.color) {
+      cancelTipRemoval();
+      const dia = await figma.getNodeByIdAsync(choice.dia);
+      if (isDiamond(dia)) await setDiamondTone(dia, choice.color);
+      if (alive(dia)) figma.currentPage.selection = [dia];
+      if (!(await refreshToolbar())) await removeTip();   // keep the color bar open
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && (choice.color || choice.pos || choice.dashed !== undefined)) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd) {
+        const patch = {};
+        if (choice.color) { patch.tone = choice.color; patch.color = choice.color; }
+        if (choice.dashed !== undefined) patch.dashed = choice.dashed;
+        if (choice.pos) { patch.labelPos = choice.pos; cd.realign = true; cd.keepLabel = true; }
+        cd.style = Object.assign({}, DEFAULTS, cd.style, patch);
+        writeData(conn, cd);
+        // The next lines you draw keep this color / line style.
+        if (choice.color || choice.dashed !== undefined) {
+          if (choice.color) { settings.tone = choice.color; settings.color = choice.color; }
+          if (choice.dashed !== undefined) settings.dashed = choice.dashed;
+          figma.clientStorage.setAsync('settings', settings).catch(() => {});
+          try { figma.ui.postMessage({ type: 'init', settings }); } catch (e) { /* ignore */ }
+        }
+        await draw(conn);
+        figma.currentPage.selection = [conn];   // keep the line selected
+      }
+      if (!(cd && await refreshToolbar())) await removeTip();   // toolbar stays open, highlight moves
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.style === 'diamond') {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const at = alive(tipLabel) ? (() => { const b0 = tipLabel.absoluteBoundingBox; return { x: b0.x + b0.width / 2, y: b0.y + b0.height / 2 }; })() : tipAt;
+      // A label on this line becomes the diamond's question.
+      if (alive(tipLabel)) { const cd = readData(conn); const tn = labelTextNode(tipLabel); if (cd && tn) { cd.label = tn.characters; writeData(conn, cd); } }
+      const r = alive(conn) ? await makeDiamond(conn, at) : null;
+      if (r && r.text) { figma.currentPage.selection = [r.text]; ffNotify('Press Enter to type the question · select the ◆ then click a line to link it', { timeout: 3000 }); }
+      await removeTip();
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice) {
+      cancelTipRemoval();
+      let at = null;
+      if (!alive(tipLabel) && tipAt) at = tipAt;   // unlabeled line: create the label where the pills were
+      const lab = await setLabelStyle(choice.c, choice.style, at);
+      if (alive(lab)) {
+        // New label: select its text so Enter starts typing. Existing label: keep it selected.
+        const t = placeholderFor === choice.c ? labelTextNode(lab) : null;
+        figma.currentPage.selection = [t || lab];
+        if (t) ffNotify('Press Enter to type the label', { timeout: 1500 });
+      }
+      // Remove the pills only after the selection moved off them — deleting a selected
+      // node makes Figma fire an empty selection, which used to wipe the new label.
+      await removeTip();
+      return;   // the selection change above shows the pills again
+    }
+  }
+  // Queued events can be stale (e.g. the empty selection Figma fires when a selected node
+  // is deleted). Decide placeholder / pills from what's selected right now.
+  const live = figma.currentPage.selection.filter(n => alive(n));
+  const prevIds = lastSelIds;
+  lastSelIds = live.map(n => n.id);
+  // Diamond selected, then a line clicked (or Shift-clicked) → that line now starts at the diamond.
+  {
+    // Only Shift-click links (diamond + line selected together). A plain click on a line just
+    // selects it, so lines out of a diamond stay separate and can get their own chip.
+    const lineNow = live.length === 2 && live.some(isDiamond) && live.some(isConnector) ? live.find(isConnector) : null;
+    const diaId = lineNow ? live.find(isDiamond).id : null;
+    if (lineNow && diaId) {
+      const dia = await figma.getNodeByIdAsync(diaId);
+      if (isDiamond(dia)) await linkToDiamond(dia, lineNow);
+    }
+  }
+  await settlePlaceholder(live);
+  // One line, or one label (or text inside it), selected → show the Chip / Block pills.
+  let tipFor = null;
+  if (live.length === 1) {
+    if (isConnector(live[0])) tipFor = live[0];
+    else {
+      let p = live[0];
+      while (p && p.type !== 'PAGE') { if (isLabel(p)) { tipFor = await figma.getNodeByIdAsync(gpd(p, LABEL_KEY)); break; } p = p.parent; }
+    }
+  }
+  let diaFor = null;
+  if (!tipFor && live.length === 1) {
+    if (isDiamond(live[0])) diaFor = live[0];
+    else { let p = live[0]; while (p && p.type !== 'PAGE') { if (isDiamondBlock(p)) { diaFor = await figma.getNodeByIdAsync(gpd(p, BLOCK_FOR_KEY)); break; } p = p.parent; } }
+  }
+  if (alive(diaFor) && isDiamond(live[0])) {
+    const t = await restoreDiamondBlock(diaFor);
+    if (t && alive(t) && t.characters === PLACEHOLDER) { figma.currentPage.selection = [t]; ffNotify('IF card restored — press Enter to type the question', { timeout: 2500 }); }
+  }
+  if (alive(diaFor)) { cancelTipRemoval(); await showDiamondTip(diaFor); }
+  else if (alive(tipFor)) { cancelTipRemoval(); await showTip(tipFor); }
+  else if (!live.some(n => tipChoice(n) || isTip(n))) scheduleTipRemoval();
+  const nodes = sel.filter(n => !isOurs(n) && box(n));
+  const ids = nodes.map(n => n.id);
+  const prevLen = order.length;
+  const prevLast = lastPicked;
+  const kept = order.filter(id => ids.indexOf(id) !== -1);
+  const added = ids.filter(id => kept.indexOf(id) === -1);
+  order = kept.concat(added);
+
+  if (added.length === 1) lastPicked = added[0];
+  else if (lastPicked && ids.indexOf(lastPicked) === -1) lastPicked = order.length ? order[order.length - 1] : null;
+
+  // "Link from selection" is armed → the next object clicked (any depth, Shift not needed) is the target.
+  if (armedFrom) {
+    const src = await figma.getNodeByIdAsync(armedFrom);
+    const related = (x, y) => { let q = y; while (q) { if (q.id === x.id) return true; q = q.parent; } return false; };
+    const target = alive(src) ? nodes.slice().reverse().find(n => n.id !== src.id && !related(n, src) && !related(src, n)) : null;
+    if (!alive(src)) armedFrom = null;
+    if (target) {
+      armedFrom = null;
+      await connect(src, target);
+      ffNotify('Freeflow: linked ' + src.name + ' → ' + target.name);
+      order = [src.id, target.id]; lastPicked = target.id;
+      await postState();
+      return;
+    }
+  }
+
+  // Shift-click one more object onto an existing selection → draw a connector
+  // from the previously clicked object (chain) or the first one (fan).
+  // (Not requiring kept === prevLen: when a sub-part inside a component or screen is involved,
+  // Figma can silently drop a related layer from the selection on the same click.)
+  if (settings.auto && added.length === 1 && kept.length >= 1) {
+    let fromId;
+    if (settings.mode === 'fan') fromId = order[0];
+    else fromId = (prevLast && kept.indexOf(prevLast) !== -1) ? prevLast : kept[kept.length - 1];
+    const a = await figma.getNodeByIdAsync(fromId);
+    const b = nodes.find(n => n.id === added[0]);
+    if (alive(a) && b) await connect(a, b);
+  }
+  await postState();
+}
+
+function queueSelection() {
+  const snapshot = figma.currentPage.selection.slice();   // capture at click time
+  selQueue = selQueue.then(() => onSelectionChange(snapshot)).catch(err => { console.error('Freeflow selection error', err); ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 }); });
+}
+
+async function postState() {
+  const cons = await selectedConnectors();
+  let current = null;
+  if (cons.length === 1) {
+    const d = readData(cons[0]);
+    if (d) {
+      let label = d.label || '';
+      if (d.labelId) {
+        const lab = await figma.getNodeByIdAsync(d.labelId);
+        const tn = alive(lab) ? labelTextNode(lab) : null;
+        if (tn) label = tn.characters;
+      }
+      current = { style: styleOf(Object.assign({}, DEFAULTS, d.style)), label };
+    }
+  }
+  let nextFrom = null;
+  if (order.length) {
+    const id = settings.mode === 'fan' ? order[0] : (lastPicked && order.indexOf(lastPicked) !== -1 ? lastPicked : order[order.length - 1]);
+    const n = await figma.getNodeByIdAsync(id);
+    if (alive(n)) nextFrom = n.name;
+  }
+  let armedName = null; if (armedFrom) { const an = await figma.getNodeByIdAsync(armedFrom); if (alive(an)) armedName = an.name; else armedFrom = null; }
+  const arrowTarget = (await arrowTargets()).length;
+  figma.ui.postMessage({ type: 'state', arrowTarget, armed: armedName, auto: autoConnect, nodes: order.length, connectors: cons.length, total: connectorIds.size, current, nextFrom, pendingLabel });
+}
+
+// ---------- UI messages ----------
+async function handleMessage(msg) {
+  switch (msg.type) {
+    case 'settings': {
+      const prevColor = settings.color;
+      settings = Object.assign({}, DEFAULTS, settings, msg.settings, { auto: autoConnect, mode: 'chain', labelStyle: 'chip' });
+      if (msg.settings && msg.settings.color && String(msg.settings.color).toUpperCase() !== String(prevColor).toUpperCase()) {
+        const hex = String(msg.settings.color).toUpperCase();
+        settings.tone = FLOW_COLORS.some(([, h]) => h === hex) ? hex : '';
+      }
+      figma.clientStorage.setAsync('settings', settings).catch(() => {});
+      if (msg.applyToSelection) await restyleSelected();
+      break;
+    }
+    case 'toggle-auto': await setAutoConnect(!autoConnect); break;
+    case 'nudge-side': await nudgeSide(msg.which, msg.side); break;
+    case 'retarget': await setRetarget(!!msg.on); break;
+    case 'arm': armFromSelection(); break;
+    case 'connect': await connectSelected(); break;
+    case 'label': {
+      if ((await selectedConnectors()).length) await setLabel(msg.text || '');
+      else pendingLabel = msg.text || '';
+      break;
+    }
+    case 'reverse': await reverseSelected(); break;
+    case 'close': await removeTip(); break;
+    case 'delete': await deleteSelected(); break;
+    case 'select-all': await selectAllConnectors(); break;
+    case 'refresh': {
+      const n = await refreshAll(true);
+      ffNotify('Freeflow: refreshed ' + n + ' connector' + (n === 1 ? '' : 's'));
+      break;
+    }
+    case 'resize': figma.ui.resize(msg.width || 240, Math.max(40, Math.min(800, msg.height | 0))); break;
+  }
+  postState();
+}
+
+// ---------- Link from selection ----------
+// Reliable way to connect a sub-part (a button inside a component or screen) to another frame:
+// select the part, press Link (or run the menu command), then click the target. Shift isn't needed,
+// so Figma's selection-depth rules for Shift-click can't get in the way.
+function armFromSelection() {
+  const sel = figma.currentPage.selection.filter(n => alive(n) && !isOurs(n) && box(n));
+  if (sel.length !== 1) { armedFrom = null; ffNotify('Freeflow: select the one part to link from first'); return; }
+  armedFrom = sel[0].id;
+  ffNotify('Freeflow: now click the target for ' + sel[0].name);
+}
+
+// ---------- Shift-click on/off ----------
+async function setAutoConnect(on) {
+  autoConnect = !!on;
+  settings.auto = autoConnect;
+  try { await figma.clientStorage.setAsync('autoConnect', autoConnect); } catch (e) { /* ignore */ }
+  ffNotify(autoConnect ? 'Freeflow: Shift-click connect ON' : 'Freeflow: Shift-click connect OFF — Shift-click selects normally');
+}
+
+// ---------- boot ----------
+async function init() {
+  if (figma.command === 'refresh') {
+    const n = await refreshAll(true);
+    figma.closePlugin('Freeflow: refreshed ' + n + ' connector' + (n === 1 ? '' : 's'));
+    return;
+  }
+
+  figma.showUI(__html__, { width: 240, height: 420, themeColors: true });
+  try {
+    const saved = await figma.clientStorage.getAsync('settings');
+    if (saved) settings = Object.assign({}, DEFAULTS, saved);
+  } catch (e) { /* ignore */ }
+  settings.color = DEFAULTS.color;   // every session starts orange, dotted
+  settings.tone = DEFAULTS.tone;
+  settings.dashed = DEFAULTS.dashed;
+  settings.startSide = DEFAULTS.startSide;   // and starts right → left
+  settings.endSide = DEFAULTS.endSide;
+  settings.labelPos = DEFAULTS.labelPos;     // labels start centered on the line
+  settings.labelStyle = 'chip';              // new labels are chips; switch to Block on the canvas
+  try { const a = await figma.clientStorage.getAsync('autoConnect'); if (typeof a === 'boolean') autoConnect = a; } catch (e) { /* ignore */ }
+  // The "Toggle Shift-click connect" menu command flips it (bind a key to it in macOS
+  // System Settings → Keyboard → App Shortcuts, e.g. ⌥`). The panel then opens as usual.
+  if (figma.command === 'toggle') await setAutoConnect(!autoConnect);
+  if (figma.command === 'link') armFromSelection();
+  settings.auto = autoConnect;
+  settings.mode = 'chain';
+
+  // Adds an "Open Freeflow" button to the Tools section of the right panel for this file.
+  try { figma.root.setRelaunchData({ open: 'Draw flow connectors by Shift-clicking objects' }); } catch (e) { /* ignore */ }
+
+  scanPage();
+  watch(figma.currentPage);
+  order = figma.currentPage.selection.filter(n => !isOurs(n) && box(n)).map(n => n.id);
+  lastPicked = order.length ? order[order.length - 1] : null;
+
+  figma.ui.onmessage = msg => { handleMessage(msg).catch(err => { console.error(err); ffNotify('Freeflow error: ' + err.message, { error: true }); }); };
+  figma.on('selectionchange', queueSelection);
+  figma.on('close', () => { tipNodes.forEach(n => { try { if (!n.removed) n.remove(); } catch (e) { /* ignore */ } }); tipIds = new Set(); sweepTips(); });
+  figma.on('currentpagechange', () => {
+    order = [];
+    lastPicked = null;
+    scanPage();
+    watch(figma.currentPage);
+    refreshChanged().then(postState);
+  });
+
+  figma.ui.postMessage({ type: 'init', settings });
+  await refreshAll(false);   // catch up on anything moved while the plugin was closed
+  postState();
+}
+
+// ---------- API (used by Claude through the Figma API) ----------
+// const FF = <engine source>(true);  await FF.connect(a, b, { color: 'orange', label: 'Yes' })
+const FF_TONES = { orange: '#FF9500', green: '#34C759', red: '#FF3B30', blue: '#4657A4', grey: '#9EA3AB', gray: '#9EA3AB' };
+async function apiNode(x) { return typeof x === 'string' ? await figma.getNodeByIdAsync(x) : x; }
+function apiSettings(o) {
+  o = o || {};
+  const st = Object.assign({}, DEFAULTS, { labelStyle: 'chip', tone: DEFAULTS.tone });   // default: yellow/orange chip on the orange line, same as the panel
+  ['path', 'startCap', 'endCap', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'labelPos'].forEach(k => { if (o[k] !== undefined) st[k] = o[k]; });
+  if (o.labelStyle === 'block') st.labelStyle = 'block';
+  if (o.color) { const hex = FF_TONES[String(o.color).toLowerCase()] || String(o.color).toUpperCase(); st.tone = hex; st.color = hex; }
+  return st;
+}
+const FreeflowAPI = {
+  colors: FF_TONES,
+  defaults: DEFAULTS,
+  // Draw (or restyle) a connector from → to. opts: color (orange|green|red|blue|grey|#hex), dashed,
+  // path (elbow|curved|straight), startSide/endSide (auto|top|right|bottom|left), label,
+  // labelStyle (chip|block), labelPos (left|center|right|top|bottom), startCap/endCap, width, radius.
+  async connect(from, to, opts) {
+    scanPage();
+    const a = await apiNode(from), b = await apiNode(to);
+    if (!alive(a) || !alive(b)) throw new Error('Freeflow.connect: node not found');
+    const keep = settings; settings = apiSettings(opts);
+    pendingLabel = opts && opts.label ? String(opts.label) : '';
+    try { return await connect(a, b); } finally { settings = keep; pendingLabel = ''; }
+  },
+  // Connect a list of nodes in order (A → B → C …) with the same options.
+  async flow(nodes, opts) { const out = []; for (let i = 0; i < nodes.length - 1; i++) out.push(await this.connect(nodes[i], nodes[i + 1], opts)); return out; },
+  // Turn a connector into a diamond statement with an IF question. Returns { dia, blk, text }.
+  async diamond(conn, question, opts) {
+    scanPage();
+    const c = await apiNode(conn);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) throw new Error('Freeflow.diamond: not a Freeflow connector');
+    if (question) { d.label = String(question); writeData(c, d); }
+    const r = await makeDiamond(c, null);
+    if (r && r.text && question) { await figma.loadFontAsync(r.text.fontName); r.text.characters = String(question); }
+    if (r && r.dia && opts && opts.color) await setDiamondTone(r.dia, FF_TONES[String(opts.color).toLowerCase()] || opts.color);
+    return r;
+  },
+  // Make an existing connector a branch out of a diamond (right → bottom → top).
+  async branch(dia, conn) { scanPage(); return linkToDiamond(await apiNode(dia), await apiNode(conn)); },
+  // Restyle / relabel an existing connector (same options as connect).
+  async style(conn, opts) {
+    scanPage();
+    const c = await apiNode(conn); const d = alive(c) ? readData(c) : null;
+    if (!d) throw new Error('Freeflow.style: not a Freeflow connector');
+    const st = apiSettings(Object.assign({}, d.style, opts));
+    if (!(opts && opts.color) && d.style) { st.tone = d.style.tone || ''; st.color = d.style.color || st.color; }
+    if (!(opts && opts.labelStyle) && d.style) st.labelStyle = d.style.labelStyle || 'chip';
+    d.style = styleOf(st);
+    if (opts && opts.label !== undefined) { d.label = String(opts.label); delete d.labelSynced; }
+    writeData(c, d); await draw(c); return c;
+  },
+  // Redraw every connector on the current page (e.g. after moving screens).
+  async refresh() { scanPage(); return refreshAll(true); },
+};
+
+if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('Freeflow failed to start: ' + err.message); });
+return FreeflowAPI;
+
+}
+
+const ENGINE_VERSION = '1';
+freeflowEngine(false);
+// Publish the engine into this file (only when it changed) so Claude can draw the same connectors.
+try {
+  const src = '(' + freeflowEngine.toString() + ')';
+  const sig = ENGINE_VERSION + ':' + src.length;
+  if (figma.root.getSharedPluginData('freeflow', 'engine.sig') !== sig) {
+    const CH = 40000, n = Math.ceil(src.length / CH);
+    for (let i = 0; i < n; i++) figma.root.setSharedPluginData('freeflow', 'engine.' + i, src.slice(i * CH, (i + 1) * CH));
+    figma.root.setSharedPluginData('freeflow', 'engine.n', String(n));
+    figma.root.setSharedPluginData('freeflow', 'engine.sig', sig);
+  }
+} catch (e) { console.error('Freeflow: could not publish engine', e); }

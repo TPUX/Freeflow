@@ -1,0 +1,44 @@
+{
+  "name": "Freeflow",
+  "id": "freeflow-local-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": [
+    "figma"
+  ],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": [
+      "none"
+    ],
+    "devAllowedDomains": [
+      "ws://localhost:8765"
+    ],
+    "reasoning": "Local-only link to Hammerspoon so arrow keys can set a connector's start/end side."
+  },
+  "menu": [
+    {
+      "name": "Open Freeflow",
+      "command": "open"
+    },
+    {
+      "name": "Link from selection",
+      "command": "link"
+    },
+    {
+      "name": "Toggle Shift-click connect",
+      "command": "toggle"
+    },
+    {
+      "name": "Refresh all connectors",
+      "command": "refresh"
+    }
+  ],
+  "relaunchButtons": [
+    {
+      "command": "open",
+      "name": "Open Freeflow"
+    }
+  ]
+}

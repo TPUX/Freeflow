@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    --bg: var(--figma-color-bg, #fff);
+    --bg2: var(--figma-color-bg-secondary, #f5f5f5);
+    --hover: var(--figma-color-bg-hover, #f0f0f0);
+    --text: var(--figma-color-text, #222);
+    --muted: var(--figma-color-text-secondary, #777);
+    --border: var(--figma-color-border, #e6e6e6);
+    --brand: var(--figma-color-bg-brand, #0d99ff);
+    --onbrand: var(--figma-color-text-onbrand, #fff);
+    --danger: var(--figma-color-text-danger, #e03e1a);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; overflow: hidden; }
+  body { font: 11px/1.3 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); }
+  #app { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  header { display: flex; align-items: center; gap: 6px; height: 24px; }
+  h1 { font-size: 12px; font-weight: 600; margin: 0; flex: 1; }
+  .pill { background: var(--bg2); border-radius: 8px; padding: 1px 6px; color: var(--muted); }
+  .icon { width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .icon:hover { background: var(--hover); }
+  .icon svg { width: 14px; height: 14px; }
+  .icon.brand { color: var(--brand); }
+  #autoToggle { width: auto; padding: 0 6px; gap: 4px; grid-auto-flow: column; font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); height: 20px; }
+  #autoToggle.on { color: var(--text); }
+  #linkBtn { width: auto; padding: 0 6px; font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); height: 20px; }
+  #linkBtn.on { color: var(--onbrand); background: var(--brand); border-color: var(--brand); }
+  #collapse svg { transition: transform .15s; }
+  .collapsed #collapse svg { transform: rotate(180deg); }
+  .collapsed .body { display: none; }
+  .collapsed #miniConnect { display: grid; }
+  #miniConnect { display: none; }
+  .body { display: flex; flex-direction: column; gap: 6px; }
+  .status { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; gap: 4px; align-items: center; }
+  .row > * { min-width: 0; }
+  .grow { flex: 1; }
+  .seg { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; height: 24px; }
+  .seg button { flex: 1; border: 0; background: transparent; color: var(--text); padding: 0 4px; cursor: pointer; font: inherit; display: grid; place-items: center; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.on { background: var(--brand); color: var(--onbrand); }
+  .seg svg { width: 20px; height: 12px; }
+  select, input[type=text], input[type=number] {
+    height: 24px; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--bg); color: var(--text); padding: 0 4px; font: inherit; width: 100%;
+  }
+  input:focus, select:focus { outline: 1px solid var(--brand); border-color: var(--brand); }
+  input:disabled { opacity: .5; }
+  .num { position: relative; flex: 1; }
+  .num i { position: absolute; left: 5px; top: 5px; font-style: normal; color: var(--muted); pointer-events: none; }
+  .num input { padding-left: 15px; }
+  .color { display: flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 5px; padding: 0 3px; height: 24px; flex: 1.5; }
+  .color input[type=color] { width: 16px; height: 16px; border: 0; padding: 0; background: none; cursor: pointer; flex: none; }
+  .color input[type=text] { border: 0; height: 20px; padding: 0; }
+  .check { display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .check input { margin: 0; }
+  .btn { height: 26px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; cursor: pointer; flex: 1; padding: 0 4px; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--onbrand); font-weight: 600; }
+  .btn.danger { color: var(--danger); }
+  .sides { display: flex; gap: 8px; align-items: center; }
+  .sidegrp { flex: 1; display: flex; align-items: center; gap: 6px; }
+  .sidegrp > span { color: var(--muted); width: 28px; }
+  .pick { position: relative; width: 34px; height: 30px; flex: none; }
+  .pick .box { position: absolute; left: 9px; top: 7px; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 2px; }
+  .pick button { position: absolute; width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; background: var(--border); cursor: pointer; }
+  .pick button:hover { background: var(--muted); }
+  .pick button.on { background: var(--brand); }
+  .pick [data-v=top] { left: 12px; top: 0; }
+  .pick [data-v=bottom] { left: 12px; top: 20px; }
+  .pick [data-v=left] { left: 2px; top: 10px; }
+  .pick [data-v=right] { left: 22px; top: 10px; }
+  .pick [data-v=auto] { left: 12px; top: 10px; width: 10px; height: 10px; border-radius: 2px; background: transparent; font-size: 7px; font-weight: 700; color: var(--muted); line-height: 10px; }
+  .pick [data-v=auto].on { background: var(--brand); color: var(--onbrand); }
+  .sidename { color: var(--text); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Freeflow</h1>
+    <button class="icon" id="linkBtn" title="Link from selection: select a part, press this, then click the target">Link</button>
+    <button class="icon" id="autoToggle" title="Shift-click connect on/off"><span id="autoLabel">On</span></button>
+    <span class="pill" id="total" title="Connectors on this page">0</span>
+    <button class="icon" id="collapse" title="Collapse / expand">
+      <svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+
+  <div class="body">
+    <div class="status" id="status">Select an object, then Shift-click the next.</div>
+
+    <div class="row">
+      <div class="seg grow" id="path">
+        <button data-v="elbow" title="Elbow"><svg viewBox="0 0 20 12"><path d="M1 2h8v8h10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button data-v="curved" title="Curved"><svg viewBox="0 0 20 12"><path d="M1 2c10 0 8 8 18 8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button data-v="straight" title="Straight"><svg viewBox="0 0 20 12"><path d="M1 10L19 2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      </div>
+      <div class="seg" id="lineStyle" style="width:72px">
+        <button data-v="solid" title="Solid line"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button data-v="dashed" title="Dashed line"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2.5"/></svg></button>
+      </div>
+    </div>
+
+    <div class="row">
+      <select id="startCap" class="grow" title="Start cap"></select>
+      <select id="endCap" class="grow" title="End cap"></select>
+    </div>
+
+    <div class="sides" title="Which side center the connector starts from / ends at">
+      <div class="sidegrp"><span>Start</span>
+        <div class="pick" id="startSide"><div class="box"></div>
+          <button data-v="top" title="Top center"></button><button data-v="right" title="Right center"></button>
+          <button data-v="bottom" title="Bottom center"></button><button data-v="left" title="Left center"></button>
+          <button data-v="auto" title="Auto">A</button></div>
+        <span class="sidename" id="startSideName">Auto</span></div>
+      <div class="sidegrp"><span>End</span>
+        <div class="pick" id="endSide"><div class="box"></div>
+          <button data-v="top" title="Top center"></button><button data-v="right" title="Right center"></button>
+          <button data-v="bottom" title="Bottom center"></button><button data-v="left" title="Left center"></button>
+          <button data-v="auto" title="Auto">A</button></div>
+        <span class="sidename" id="endSideName">Auto</span></div>
+    </div>
+
+    <div class="row">
+      <div class="color" title="Color">
+        <input type="color" id="colorPick" />
+        <input type="text" id="color" maxlength="7" />
+      </div>
+      <label class="num" title="Stroke width"><i>W</i><input type="number" id="width" min="0.5" max="24" step="0.5" /></label>
+      <label class="num" id="radiusField" title="Corner radius (elbow)"><i>R</i><input type="number" id="radius" min="0" max="200" step="1" /></label>
+    </div>
+
+    <div class="row" id="labelRow">
+      <input type="text" id="labelText" class="grow" placeholder="Label for next arrow" />
+      <div class="seg" id="labelPos" style="width:140px; flex:none" title="Label position">
+        <button data-v="left" title="Left of line"><svg viewBox="0 0 20 12"><rect x="1" y="3" width="9" height="6" rx="1.5" fill="currentColor"/><path d="M14 0v12" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        <button data-v="center" title="Centered on line"><svg viewBox="0 0 20 12"><path d="M10 0v12" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="3" width="10" height="6" rx="1.5" fill="currentColor"/></svg></button>
+        <button data-v="right" title="Right of line"><svg viewBox="0 0 20 12"><path d="M6 0v12" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="3" width="9" height="6" rx="1.5" fill="currentColor"/></svg></button>
+        <button data-v="top" title="Above the line"><svg viewBox="0 0 20 12"><path d="M1 10h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="1" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
+        <button data-v="bottom" title="Below the line"><svg viewBox="0 0 20 12"><path d="M1 2h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="6" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const CAPS = [
+    ['NONE', 'No cap'], ['ARROW_LINES', 'Arrow'], ['ARROW_EQUILATERAL', 'Triangle'],
+    ['CIRCLE_FILLED', 'Circle'], ['DIAMOND_FILLED', 'Diamond'], ['ROUND', 'Round']
+  ];
+  let s = {};
+  const $ = id => document.getElementById(id);
+  const send = m => parent.postMessage({ pluginMessage: m }, '*');
+
+  // Bridge to Hammerspoon (~/.hammerspoon/freeflow-arrows.lua). Freeflow tells it whether an
+  // arrow is selected; while one is, arrow keys set its Start side and Shift+arrows its End side.
+  // If Hammerspoon isn't running this just retries quietly.
+  const BRIDGE = 'ws://localhost:8765/freeflow';
+  let ws = null, arrowTarget = false;
+  const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
+  function bridgeSend() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'state', arrowTarget: arrowTarget && !typing() })); }
+  function bridgeConnect() {
+    try { ws = new WebSocket(BRIDGE); } catch (e) { ws = null; setTimeout(bridgeConnect, 3000); return; }
+    ws.onopen = bridgeSend;
+    ws.onmessage = ev => {
+      let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (d && d.type === 'side') send({ type: 'nudge-side', which: d.which, side: d.side });
+      if (d && d.type === 'retarget') send({ type: 'retarget', on: !!d.on });
+    };
+    ws.onclose = () => { ws = null; setTimeout(bridgeConnect, 3000); };
+    ws.onerror = () => { try { ws.close(); } catch (e) { /* ignore */ } };
+  }
+  bridgeConnect();
+  setInterval(bridgeSend, 1500);   // heartbeat: Hammerspoon stops catching arrows if this goes quiet
+  document.addEventListener('focusin', bridgeSend);
+  document.addEventListener('focusout', () => setTimeout(bridgeSend, 0));
+
+  ['startCap', 'endCap'].forEach(id => {
+    $(id).innerHTML = CAPS.map(([v, l]) => `<option value="${v}">${id === 'startCap' ? 'Start: ' : 'End: '}${l}</option>`).join('');
+  });
+
+  function render() {
+    document.querySelectorAll('#path button').forEach(b => b.classList.toggle('on', b.dataset.v === s.path));
+    document.querySelectorAll('#labelPos button').forEach(b => b.classList.toggle('on', b.dataset.v === (s.labelPos || 'center')));
+    $('startCap').value = s.startCap; $('endCap').value = s.endCap;
+    $('color').value = (s.color || '').toUpperCase(); $('colorPick').value = s.color;
+    $('width').value = s.width;
+    document.querySelectorAll('#lineStyle button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'dashed') === !!s.dashed));
+    $('radius').value = s.radius;
+    $('radiusField').style.opacity = s.path === 'elbow' ? 1 : .4;
+    $('app').classList.toggle('collapsed', !!s.collapsed);
+    ['startSide', 'endSide'].forEach(k => {
+      const v = s[k] || 'auto';
+      document.querySelectorAll('#' + k + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+      $(k + 'Name').textContent = v[0].toUpperCase() + v.slice(1);
+    });
+  }
+
+  function update(patch, applyToSelection = true) {
+    Object.assign(s, patch);
+    render();
+    send({ type: 'settings', settings: s, applyToSelection });
+  }
+
+  $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ path: b.dataset.v }); });
+  ['startSide', 'endSide'].forEach(k => {
+    $(k).addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ [k]: b.dataset.v }); });
+  });
+  $('startCap').onchange = e => update({ startCap: e.target.value });
+  $('endCap').onchange = e => update({ endCap: e.target.value });
+  $('colorPick').oninput = e => update({ color: e.target.value.toUpperCase() });
+  $('color').onchange = e => {
+    let v = e.target.value.trim(); if (!v.startsWith('#')) v = '#' + v;
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)) update({ color: v.toUpperCase() }); else render();
+  };
+  $('width').onchange = e => update({ width: Math.max(0.5, +e.target.value || 1) });
+  $('labelPos').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ labelPos: b.dataset.v }); });
+  $('lineStyle').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ dashed: b.dataset.v === 'dashed' }); });
+  $('radius').onchange = e => update({ radius: Math.max(0, +e.target.value || 0) });
+  let autoOn = true;
+  function renderAuto() { $('autoToggle').classList.toggle('on', autoOn); $('autoLabel').textContent = autoOn ? 'On' : 'Off'; }
+  function toggleAuto() { autoOn = !autoOn; renderAuto(); send({ type: 'toggle-auto' }); }
+  $('autoToggle').onclick = toggleAuto;
+  $('linkBtn').onclick = () => send({ type: 'arm' });
+  // No in-panel key handler: ⌥` is bound to the "Toggle Shift-click connect" menu command.
+  // Handling it here too made it fire twice whenever the panel had focus, so it never flipped.
+  $('collapse').onclick = () => { update({ collapsed: !s.collapsed }, false); fit(); };
+
+  let labelTimer;
+  $('labelText').oninput = e => {
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => send({ type: 'label', text: e.target.value }), 250);
+  };
+
+
+  window.onmessage = e => {
+    const m = e.data.pluginMessage; if (!m) return;
+    if (m.type === 'init') { s = m.settings; render(); fit(); }
+    if (m.type === 'state') {
+      arrowTarget = !!m.arrowTarget; bridgeSend();
+      $('total').textContent = m.total;
+      if (typeof m.auto === 'boolean') { autoOn = m.auto; renderAuto(); }
+      const lt = $('labelText');
+      lt.placeholder = m.connectors ? 'Label text…' : 'Label for next arrow';
+      if (m.current) {
+        const keepCollapsed = s.collapsed;
+        Object.assign(s, m.current.style, { collapsed: keepCollapsed }); render();
+        if (document.activeElement !== lt) lt.value = m.current.label;
+      } else if (m.connectors === 0 && document.activeElement !== lt) {
+        lt.value = m.pendingLabel || '';
+      }
+      let msg;
+      $('linkBtn').classList.toggle('on', !!m.armed);
+      if (m.armed) msg = `Click the target for: ${m.armed}`;
+      else if (m.connectors) msg = `${m.connectors} connector${m.connectors === 1 ? '' : 's'} selected — edits apply`;
+      else if (!m.auto) msg = 'Shift-click connect is off (⌥` or the On/Off button)';
+      else if (m.nodes >= 1 && m.nextFrom) msg = `Shift-click to connect from: ${m.nextFrom}`;
+      else msg = 'Select an object, then Shift-click the next';
+      $('status').textContent = msg;
+      $('app').title = s.collapsed ? msg : '';
+    }
+  };
+
+  function fit() {
+    requestAnimationFrame(() => send({ type: 'resize', width: 240, height: $('app').getBoundingClientRect().height }));
+  }
+</script>
+</body>
+</html>
