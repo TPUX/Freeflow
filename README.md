@@ -1,5 +1,7 @@
 # Freeflow
 
+**English** · [简体中文](README.zh-CN.md)
+
 Free Autoflow-style flow connectors for Figma, with chips, decision diamonds and frame-aware routing.
 
 Select an object, Shift-click the next one, and Freeflow draws an arrow between them. You can draw as many as you like, and it needs no account or network access. Connectors, labels and decision diamonds are ordinary Figma layers: they stay editable after the plugin closes and follow their objects whenever Freeflow is open.
