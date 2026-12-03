@@ -184,13 +184,6 @@ You can install either script on its own. Just leave out the other `require` lin
 - **⌥`** runs Freeflow's **Toggle Shift-click connect** command from Figma's menu bar, falling back to Quick actions (⌘/) if the menu item isn't reachable.
 - **Arrow keys:** Freeflow's panel connects to a small websocket that Hammerspoon runs on `localhost:8765` and reports whether a line is selected. Only then are arrow presses caught and sent to Freeflow. The server listens on loopback only, so nothing outside your Mac can reach it. If the panel closes, its heartbeat stops and the arrows go back to normal within a few seconds.
 
----|---|
-| ← → ↑ ↓ | Set the start side |
-| Shift + ← → ↑ ↓ | Set the end side |
-| Hold ⌥ and click another layer | Moves the line's end there. Keep holding to try others. |
-
-To set it up, copy the file to `~/.hammerspoon/` and add `require("freeflow-arrows")` to `init.lua`. Freeflow's panel talks to it over a local-only websocket (`ws://localhost:8765`). When nothing is selected, Freeflow is closed, or you're typing in a field, the arrow keys work normally.
-
 ---
 
 ## How lines are routed
