@@ -152,14 +152,39 @@ When a connector is selected, an **Edit with Freeflow** button shows in Figma's 
 
 ## Keyboard control with Hammerspoon
 
-Two optional [Hammerspoon](https://www.hammerspoon.org/) scripts in `hammerspoon/` (macOS only):
+A Figma plugin can't register global shortcuts, so this repo includes two optional [Hammerspoon](https://www.hammerspoon.org/) scripts (macOS only) that add them.
 
-**`freeflow-toggle.lua`** — press **⌥`** anywhere in Figma to toggle Shift-click connect. Setup steps are at the top of the file.
+| Keys | Does | Script |
+|---|---|---|
+| ⌥` | Turns Shift-click connecting on or off while Figma is in front | `freeflow-toggle.lua` |
+| ← → ↑ ↓ | Sets the selected line's start side | `freeflow-arrows.lua` |
+| Shift + ← → ↑ ↓ | Sets the selected line's end side | `freeflow-arrows.lua` |
+| Hold ⌥ and click another layer | Moves the line's end there. Keep holding to try others. | `freeflow-arrows.lua` |
 
-**`freeflow-arrows.lua`** — with a connector selected, or right after drawing one:
+The arrow keys only take over while Freeflow is open and a line is selected (or you just drew one). When nothing is selected, Freeflow is closed, or you're typing in a field, they nudge and type as usual.
 
-| Keys | Does |
-|---|---|
+### Setup
+
+1. Install [Hammerspoon](https://www.hammerspoon.org/) and give it **Accessibility** permission (System Settings → Privacy & Security → Accessibility).
+2. Copy `freeflow-toggle.lua` and `freeflow-arrows.lua` from this repo's `hammerspoon/` folder into `~/.hammerspoon/`.
+3. Add these lines to `~/.hammerspoon/init.lua`:
+
+   ```lua
+   require("freeflow-toggle")
+   require("freeflow-arrows")
+   ```
+
+4. Reload Hammerspoon's config (menu bar icon → **Reload Config**).
+5. If you earlier added an ⌥` shortcut under System Settings → Keyboard → Keyboard Shortcuts → App Shortcuts, remove it so the two don't both fire.
+
+You can install either script on its own. Just leave out the other `require` line.
+
+### How it works
+
+- **⌥`** runs Freeflow's **Toggle Shift-click connect** command from Figma's menu bar, falling back to Quick actions (⌘/) if the menu item isn't reachable.
+- **Arrow keys:** Freeflow's panel connects to a small websocket that Hammerspoon runs on `localhost:8765` and reports whether a line is selected. Only then are arrow presses caught and sent to Freeflow. The server listens on loopback only, so nothing outside your Mac can reach it. If the panel closes, its heartbeat stops and the arrows go back to normal within a few seconds.
+
+---|---|
 | ← → ↑ ↓ | Set the start side |
 | Shift + ← → ↑ ↓ | Set the end side |
 | Hold ⌥ and click another layer | Moves the line's end there. Keep holding to try others. |
@@ -252,6 +277,7 @@ The house rules we use for Tapo flows:
 |---|---|
 | "All connections full" | A diamond has three ways out at most. Add a second diamond on one of the branches, or start the line from a screen instead. |
 | Shift-click selects instead of drawing | Shift-click connect is off. Turn it on with the **On/Off** pill, or press ⌥` with the Hammerspoon script. |
+| ⌥` or the arrow keys do nothing | Check Hammerspoon has Accessibility permission, the `require` lines are in `init.lua`, and you reloaded its config. For arrows, Freeflow must be open with a line selected. |
 | Shift-click on a button inside a screen selects the screen | Use **Link**: select the button (⌘-click), press **Link**, then click the target. |
 | Lines are in the wrong place after moving things | Reopen Freeflow, or run **Refresh all connectors**. |
 | A branch you routed by hand moved to another point | The diamond reassigned its points after a link or refresh. Set the side again. |
