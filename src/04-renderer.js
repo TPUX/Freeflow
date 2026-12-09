@@ -725,6 +725,7 @@ function buildChip() {
   lab.paddingLeft = lab.paddingRight = 10;
   lab.paddingTop = lab.paddingBottom = 4;
   lab.cornerRadius = 12;
+  lab.cornerSmoothing = 0.6;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
   lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
@@ -777,6 +778,7 @@ function buildBlock() {
   lab.paddingTop = lab.paddingBottom = 10;
   lab.itemSpacing = 8;
   lab.cornerRadius = 16;
+  lab.cornerSmoothing = 0.6;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.08 }];
@@ -791,6 +793,7 @@ function buildBlock() {
   tag.paddingLeft = tag.paddingRight = 7;
   tag.paddingTop = tag.paddingBottom = 0;
   tag.cornerRadius = 6;   // mathematically concentric: 6px + 10px padding = 16px outer radius
+  tag.cornerSmoothing = 0.6;
   tag.strokes = [];
   const tagText = tag.findOne(n => n.type === 'TEXT');
   tagText.name = 'Tag text';
@@ -825,6 +828,7 @@ function styleIfBlock(lab, tone) {
   setNum(inner, 'strokeWeight', 1);
   try { inner.strokeAlign = 'INSIDE'; } catch (e) { /* ignore */ }
   setNum(inner, 'cornerRadius', 16);
+  setNum(inner, 'cornerSmoothing', 0.6);
   setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.32 }, offset: { x: 0, y: 6 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }]);
   const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
   if (t) {
@@ -839,6 +843,7 @@ function styleIfBlock(lab, tone) {
   const tag = inner.findOne(n => n.name === 'Tag');
   if (tag) {
     setNum(tag, 'cornerRadius', 6);
+    setNum(tag, 'cornerSmoothing', 0.6);
     setNum(tag, 'paddingLeft', 7);
     setNum(tag, 'paddingRight', 7);
     if (tag.strokes && tag.strokes.length) tag.strokes = [];

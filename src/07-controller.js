@@ -397,6 +397,19 @@ async function refreshAll(force) {
       const owner = await getNodeCached(gpd(l, LABEL_KEY));
       if (!alive(owner)) { labelIds.delete(id); l.remove(); }
     }
+    // Upgrade all existing Branch cards with loaded fonts so they match Condition cards 1:1
+    if (diamondBlockIds.size) {
+      await ensureFontLoaded(LABEL_FONT);
+      await ensureFontLoaded(LABEL_BOLD);
+      const toneOfBlock = {};
+      Object.values(lastDiamondInfo).forEach(raw => { try { const i = JSON.parse(raw); if (i.block) toneOfBlock[i.block] = i.tone || ''; } catch (e) { /* ignore */ } });
+      const bids = Array.from(diamondBlockIds);
+      await prefetchNodes(bids);
+      for (const bid of bids) {
+        const blk = await getNodeCached(bid);
+        if (alive(blk)) styleIfBlock(blk, toneOfBlock[bid] || '');
+      }
+    }
     if (!force) await refreshChanged();
   } finally {
     endBatch();

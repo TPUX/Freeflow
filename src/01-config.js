@@ -102,6 +102,6 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 31;   // 31: concentric 16px/6px Condition card with 10px uniform padding, #26272B surface, borderless IF badge, hug width
+const RENDER_VERSION = 32;   // 32: iOS squircle cornerSmoothing (0.6) on Condition/Branch cards & IF badge + sync existing Branch cards
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

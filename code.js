@@ -106,7 +106,7 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 31;   // 31: concentric 16px/6px Condition card with 10px uniform padding, #26272B surface, borderless IF badge, hug width
+const RENDER_VERSION = 32;   // 32: iOS squircle cornerSmoothing (0.6) on Condition/Branch cards & IF badge + sync existing Branch cards
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -2356,6 +2356,7 @@ function buildChip() {
   lab.paddingLeft = lab.paddingRight = 10;
   lab.paddingTop = lab.paddingBottom = 4;
   lab.cornerRadius = 12;
+  lab.cornerSmoothing = 0.6;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
   lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
@@ -2408,6 +2409,7 @@ function buildBlock() {
   lab.paddingTop = lab.paddingBottom = 10;
   lab.itemSpacing = 8;
   lab.cornerRadius = 16;
+  lab.cornerSmoothing = 0.6;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.08 }];
@@ -2422,6 +2424,7 @@ function buildBlock() {
   tag.paddingLeft = tag.paddingRight = 7;
   tag.paddingTop = tag.paddingBottom = 0;
   tag.cornerRadius = 6;   // mathematically concentric: 6px + 10px padding = 16px outer radius
+  tag.cornerSmoothing = 0.6;
   tag.strokes = [];
   const tagText = tag.findOne(n => n.type === 'TEXT');
   tagText.name = 'Tag text';
@@ -2456,6 +2459,7 @@ function styleIfBlock(lab, tone) {
   setNum(inner, 'strokeWeight', 1);
   try { inner.strokeAlign = 'INSIDE'; } catch (e) { /* ignore */ }
   setNum(inner, 'cornerRadius', 16);
+  setNum(inner, 'cornerSmoothing', 0.6);
   setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.32 }, offset: { x: 0, y: 6 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }]);
   const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
   if (t) {
@@ -2470,6 +2474,7 @@ function styleIfBlock(lab, tone) {
   const tag = inner.findOne(n => n.name === 'Tag');
   if (tag) {
     setNum(tag, 'cornerRadius', 6);
+    setNum(tag, 'cornerSmoothing', 0.6);
     setNum(tag, 'paddingLeft', 7);
     setNum(tag, 'paddingRight', 7);
     if (tag.strokes && tag.strokes.length) tag.strokes = [];
@@ -3065,6 +3070,7 @@ async function makeDiamond(c, at) {
   dia.name = 'Branch ◆';
   dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 12 0 L 0 12 L 12 24 L 24 12 L 12 0 Z' }];
   dia.cornerRadius = 2;
+  dia.cornerSmoothing = 0.6;
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   dia.strokes = [{ type: 'SOLID', color: hexToRgb(inheritTone) }];
   dia.strokeWeight = 2;
@@ -3078,6 +3084,7 @@ async function makeDiamond(c, at) {
   inner.x = dia.x; inner.y = dia.y - 120;   // built near its final spot (no flash)
   const t = labelTextNode(inner);
   t.characters = String(d.label || '').trim() || PLACEHOLDER;
+  sizeBlockText(inner, t);
   const blk = figma.group([inner], parent);
   blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
@@ -3954,6 +3961,19 @@ async function refreshAll(force) {
       const owner = await getNodeCached(gpd(l, LABEL_KEY));
       if (!alive(owner)) { labelIds.delete(id); l.remove(); }
     }
+    // Upgrade all existing Branch cards with loaded fonts so they match Condition cards 1:1
+    if (diamondBlockIds.size) {
+      await ensureFontLoaded(LABEL_FONT);
+      await ensureFontLoaded(LABEL_BOLD);
+      const toneOfBlock = {};
+      Object.values(lastDiamondInfo).forEach(raw => { try { const i = JSON.parse(raw); if (i.block) toneOfBlock[i.block] = i.tone || ''; } catch (e) { /* ignore */ } });
+      const bids = Array.from(diamondBlockIds);
+      await prefetchNodes(bids);
+      for (const bid of bids) {
+        const blk = await getNodeCached(bid);
+        if (alive(blk)) styleIfBlock(blk, toneOfBlock[bid] || '');
+      }
+    }
     if (!force) await refreshChanged();
   } finally {
     endBatch();
@@ -4722,7 +4742,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '33';
+const ENGINE_VERSION = '34';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

@@ -575,6 +575,7 @@ async function makeDiamond(c, at) {
   dia.name = 'Branch ◆';
   dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 12 0 L 0 12 L 12 24 L 24 12 L 12 0 Z' }];
   dia.cornerRadius = 2;
+  dia.cornerSmoothing = 0.6;
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   dia.strokes = [{ type: 'SOLID', color: hexToRgb(inheritTone) }];
   dia.strokeWeight = 2;
@@ -588,6 +589,7 @@ async function makeDiamond(c, at) {
   inner.x = dia.x; inner.y = dia.y - 120;   // built near its final spot (no flash)
   const t = labelTextNode(inner);
   t.characters = String(d.label || '').trim() || PLACEHOLDER;
+  sizeBlockText(inner, t);
   const blk = figma.group([inner], parent);
   blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
