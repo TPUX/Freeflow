@@ -1427,8 +1427,8 @@ const ConnectorGeometry = {
 
   interpretManualEdit(prevData, liveEdit) {
     const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset, verticalOffset } = prevData || {};
-    const { curBox, curVerts, curSegs } = liveEdit || {};
-    if (!Array.isArray(mainPts) || mainPts.length < 2 || !Array.isArray(mainBox) || !curBox) {
+    const { curBox, curVerts, curSegs, transformDistorted } = liveEdit || {};
+    if (transformDistorted || !Array.isArray(mainPts) || mainPts.length < 2 || !Array.isArray(mainBox) || !curBox) {
       return { kind: 'snap-back' };
     }
     const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };

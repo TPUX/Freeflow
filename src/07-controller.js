@@ -366,7 +366,11 @@ function scanPage() {
   overlayToConn.clear();
   overlayIds = new Set();
   try {
-    tagged(page, OVERLAY_KEY).forEach(n => ConnectorRepository.registerOverlay(n.id, gpd(n, OVERLAY_KEY)));
+    tagged(page, OVERLAY_KEY).forEach(n => {
+      const owner = gpd(n, OVERLAY_KEY);
+      ConnectorRepository.registerOverlay(n.id, owner);
+      if (owner && hasVectorTransformDistortion(n)) pendingHealIds.add(owner);
+    });
   } catch (e) { /* ignore */ }
   try { leaderIds = new Set(tagged(page, LEADER_KEY).map(n => n.id)); } catch (e) { leaderIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
@@ -457,22 +461,16 @@ async function refreshChanged(full = true) {
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
         if (isManual && v.type === 'VECTOR') {
-          const off = parentOffset(v.parent);
-          const curBox = { x: off.x + v.x, y: off.y + v.y, w: v.width, h: v.height };
-          const vn = v.vectorNetwork;
-          const curVerts = (vn && Array.isArray(vn.vertices))
-            ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
-            : [];
-          const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
-            ? vn.segments.map(sg => {
-                const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
-                return [
-                  { x: curBox.x + va.x, y: curBox.y + va.y },
-                  { x: curBox.x + vb.x, y: curBox.y + vb.y }
-                ];
-              })
-            : [];
-          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs });
+          const [[xx, xy, x], [yx, yy, y]] = v.absoluteTransform;
+          const curBox = { x, y, w: v.width, h: v.height };
+          const network = v.vectorNetwork;
+          const curVerts = network.vertices.map(p => ({
+            x: xx * p.x + xy * p.y + x,
+            y: yx * p.x + yy * p.y + y
+          }));
+          const curSegs = network.segments.map(s => [curVerts[s.start], curVerts[s.end]]);
+          const transformDistorted = hasVectorTransformDistortion(v);
+          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted });
           if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }

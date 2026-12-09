@@ -315,10 +315,18 @@ function parentOffset(p) {
 // ============================================================================
 // Deep Module: ConnectorRepository (Single Seam for node registries, echo guard & cleanup)
 // ============================================================================
+function hasVectorTransformDistortion(node) {
+  const t = node.relativeTransform;
+  if (!t) return false;
+  const eps = 1e-4;
+  return Math.abs(t[0][0] - 1) > eps || Math.abs(t[1][1] - 1) > eps ||
+    Math.abs(t[0][1]) > eps || Math.abs(t[1][0]) > eps;
+}
+
 function overlayProjection(node) {
   const network = node.vectorNetwork;
   return JSON.stringify([
-    node.parent.id, node.x, node.y, node.rotation, node.visible,
+    node.parent.id, node.x, node.y, node.relativeTransform, node.visible,
     network.vertices.map(p => [p.x, p.y]),
     (network.segments || []).map(s => [s.start, s.end, s.tangentStart, s.tangentEnd])
   ]);
@@ -380,7 +388,7 @@ const ConnectorRepository = {
     if (!alive(v) || !d || !Array.isArray(d.mainBox)) return false;
     const t = tol != null ? tol : 2;
     const off = parentOffset(v.parent);
-    return Math.abs((off.x + v.x) - d.mainBox[0]) > t ||
+    return hasVectorTransformDistortion(v) || Math.abs((off.x + v.x) - d.mainBox[0]) > t ||
       Math.abs((off.y + v.y) - d.mainBox[1]) > t ||
       Math.abs(v.width - d.mainBox[2]) > t ||
       Math.abs(v.height - d.mainBox[3]) > t;

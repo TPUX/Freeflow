@@ -136,6 +136,15 @@ function reslot(list, role, selfId) {
   });
 }
 
+function placeVectorAt(v, x, y) {
+  if (hasVectorTransformDistortion(v)) {
+    v.relativeTransform = [[1, 0, x], [0, 1, y]];
+    return;
+  }
+  setNum(v, 'x', x);
+  setNum(v, 'y', y);
+}
+
 // Pure Figma Adapter: projects a validated ConnectorPlan onto VectorNode `v` (z-order, position, network, stroke).
 async function projectPlanToVector(v, plan, s, w) {
   const { putMainInFront, mainVerts, minX, minY } = plan;
@@ -148,8 +157,7 @@ async function projectPlanToVector(v, plan, s, w) {
     }
   }
   const off = parentOffset(par);
-  setNum(v, 'x', minX - off.x);
-  setNum(v, 'y', minY - off.y);
+  placeVectorAt(v, minX - off.x, minY - off.y);
 
   const hasStartOv = !!plan.startSeg;
   const hasEndOv = !!plan.endSeg;
@@ -335,8 +343,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
-  setNum(ov, 'x', minX - off.x);
-  setNum(ov, 'y', minY - off.y);
+  placeVectorAt(ov, minX - off.x, minY - off.y);
 
   const verts = segPts.map((p, i) => ({
     x: p.x - minX,

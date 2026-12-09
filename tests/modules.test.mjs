@@ -827,7 +827,7 @@ test('ConnectorGeometry Seam: whole-object vertical drags preserve both split-Z 
   }
 });
 
-test('ConnectorGeometry Seam: mostly vertical drags tolerate pointer drift', () => {
+test('ConnectorGeometry Seam: mostly vertical drags tolerate pointer drift and reflected vectors must rebuild', () => {
   const { ConnectorGeometry } = loadRoutingModule();
   const mainPts = [{ x: 1205, y: -1715 }, { x: 1317, y: -1715 }, { x: 1317, y: -1538 }, { x: 1639, y: -1538 }];
   const previous = { mainPts, renderedVerts: mainPts, mainBox: [1205, -1715, 434, 178] };
@@ -842,4 +842,25 @@ test('ConnectorGeometry Seam: mostly vertical drags tolerate pointer drift', () 
   });
   assert.equal(shortMove.kind, 'slide');
   assert.equal(shortMove.verticalOffset, 24);
+  const unchanged = { x: 1205, y: -1715, w: 434, h: 178 };
+  assert.equal(ConnectorGeometry.interpretManualEdit(previous, {
+    curBox: unchanged, curVerts: mainPts, transformDistorted: true
+  }).kind, 'snap-back');
+});
+
+test('CanvasRenderer Seam: projecting a flipped vector restores its positive axis and absolute endpoint', () => {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
+  const renderer = fs.readFileSync(path.join(root, 'src/04-renderer.js'), 'utf8');
+  const ctx = vm.createContext({ figma: {} });
+  vm.runInContext('const INLINE_PLACEHOLDER = "";\n' + cfg + '\n' + store + '\n' + renderer, ctx);
+  const vector = { x: 1205, y: -1591.5, parent: { type: 'PAGE' }, relativeTransform: [[1, 0, 1205], [0, -1, -1591.5]] };
+  assert.equal(vm.runInContext('ConnectorRepository', ctx).hasBoxDrifted(
+    { ...vector, width: 1014, height: 61.5 }, { mainBox: [1205, -1591.5, 1014, 61.5] }
+  ), true);
+  ctx.placeVectorAt(vector, 1205, -1591.5);
+  const [, [s, sy, y]] = vector.relativeTransform;
+  assert.equal(s, 0);
+  assert.equal(sy, 1);
+  assert.equal(y + sy * 61.5, -1530);
 });

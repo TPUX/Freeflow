@@ -38,7 +38,7 @@
   - **4-point Z-shape (with or without CAD crossing gaps)**: Dragging the vertical stem (or either sub-segment split by a CAD gap) moves the entire logical vertical stem to the new X and recalculates CAD breaks cleanly.
   - **5-point detour / U-shape**: Dragging the outer horizontal/vertical channel or a single corner vertex preserves the new channel offset while keeping start/end overlays joined at `0px`.
   - **3-point L-shape (including Branch outgoing edges)**: Dragging vertically/horizontally slides the target landing point along the target edge (clamped `16px` inside the edge), moving the label and recalculating crossings together.
-  - **Accidental distortions**: Translating a connector outside the vertical slide gesture, stretching a pinned axis off its anchor, or moving/deleting an overlay stub automatically heals back to a `0px`-continuous anchored state on release.
+  - **Accidental distortions**: Mirroring or rotating a connector, translating it outside the vertical slide gesture, stretching a pinned axis off its anchor, or moving/deleting an overlay stub automatically heals back to a `0px`-continuous anchored state on release.
   - **Reset**: Changing `Start/End` side, path type, or reversing direction clears manual offsets cleanly.
 
 ### Story 3 · Expressive Canvas Annotations (Label, Condition, Branch)
