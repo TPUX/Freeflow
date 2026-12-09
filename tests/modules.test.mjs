@@ -826,3 +826,20 @@ test('ConnectorGeometry Seam: whole-object vertical drags preserve both split-Z 
     assert.equal(back.mainVerts[0].y, fixture.A.y + fixture.A.h - 8);
   }
 });
+
+test('ConnectorGeometry Seam: mostly vertical drags tolerate pointer drift', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const mainPts = [{ x: 1205, y: -1715 }, { x: 1317, y: -1715 }, { x: 1317, y: -1538 }, { x: 1639, y: -1538 }];
+  const previous = { mainPts, renderedVerts: mainPts, mainBox: [1205, -1715, 434, 178] };
+  const curBox = { x: 1219, y: -1673, w: 434, h: 177.5 };
+  const curVerts = mainPts.map(p => ({ x: p.x + 14, y: p.y + 42 }));
+  const edit = ConnectorGeometry.interpretManualEdit(previous, { curBox, curVerts });
+  assert.equal(edit.kind, 'slide');
+  assert.equal(edit.verticalOffset, 42);
+  const shortMove = ConnectorGeometry.interpretManualEdit(previous, {
+    curBox: { ...curBox, x: 1218, y: -1691 },
+    curVerts: mainPts.map(p => ({ x: p.x + 13, y: p.y + 24 }))
+  });
+  assert.equal(shortMove.kind, 'slide');
+  assert.equal(shortMove.verticalOffset, 24);
+});

@@ -1444,11 +1444,12 @@ const ConnectorGeometry = {
       if (exactEcho) return { kind: 'none' };
     }
 
+    const dx = curBox.x - expBox.x;
     const dy = curBox.y - expBox.y;
     if (isHorizontalZ(mainPts) && Math.abs(dy) >= 2 &&
-        Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.w - expBox.w) <= 1 &&
+        Math.abs(dx) < Math.abs(dy) && Math.abs(curBox.w - expBox.w) <= 1 &&
         Math.abs(curBox.h - expBox.h) <= 1 && curVerts?.length === refVerts.length &&
-        curVerts.every((p, i) => Math.abs(p.x - refVerts[i].x) <= 1 &&
+        curVerts.every((p, i) => Math.abs(p.x - refVerts[i].x - dx) <= 1 &&
           Math.abs(p.y - refVerts[i].y - dy) <= 1)) {
       const shift = Math.round(curVerts[0].y - refVerts[0].y);
       return { kind: 'slide', verticalOffset: (verticalOffset || 0) + shift };

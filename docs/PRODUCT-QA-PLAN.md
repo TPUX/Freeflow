@@ -34,7 +34,7 @@
 ### Story 2 · Direct Manipulation with Automatic Self-Healing
 - **As a designer**, I manually adjust a connector's channel or landing height on the canvas when I want extra breathing room, trusting the plugin to preserve valid adjustments and repair accidental distortions.
 - **Expected**:
-  - **Whole-object vertical drag**: Selecting a horizontal 4-point Z-shaped connector and dragging it up or down in normal selection mode slides the route vertically while keeping its four logical points. The anchors slide along their original endpoint edges and the overlays follow. The shorter available edge travel limits the move, CAD gaps update, and one Undo restores the preceding route.
+  - **Whole-object vertical drag**: Selecting a horizontal 4-point Z-shaped connector and dragging it mainly up or down in normal selection mode slides the route vertically while keeping its four logical points. The anchors slide along their original endpoint edges and the overlays follow. The shorter available edge travel limits the move, CAD gaps update, and one Undo restores the preceding route.
   - **4-point Z-shape (with or without CAD crossing gaps)**: Dragging the vertical stem (or either sub-segment split by a CAD gap) moves the entire logical vertical stem to the new X and recalculates CAD breaks cleanly.
   - **5-point detour / U-shape**: Dragging the outer horizontal/vertical channel or a single corner vertex preserves the new channel offset while keeping start/end overlays joined at `0px`.
   - **3-point L-shape (including Branch outgoing edges)**: Dragging vertically/horizontally slides the target landing point along the target edge (clamped `16px` inside the edge), moving the label and recalculating crossings together.
