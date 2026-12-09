@@ -51,44 +51,96 @@ function resolveSides(A, B, s, gap) {
 function swapXY(p) { return { x: p.y, y: p.x }; }
 function swapBox(R) { return { x: R.y, y: R.x, w: R.h, h: R.w }; }
 
+// Dynamic spacing tiers: roomy when few lines share a corridor, compact smoothly as density grows.
+function computeHorizontalPitch(conflictCount, strokeWidth) {
+  const w = Math.max(1, Number(strokeWidth) || 2);
+  const tier = conflictCount <= 1 ? 24 : conflictCount <= 3 ? 18 : 14;
+  return Math.max(tier, Math.round(w * 5));
+}
+
+function computeVerticalStemPitch(gapWidth, conflictCount, strokeWidth) {
+  const w = Math.max(1, Number(strokeWidth) || 2);
+  const minPitch = Math.max(16, Math.round(w * 5));
+  const ideal = Math.floor(Math.max(0, gapWidth) / (Math.max(1, conflictCount) + 2));
+  return Math.max(minPitch, Math.min(28, ideal));
+}
+
 // Check if vertical line at x over [y1, y2] collides with any vertical segment in `others`.
-function hasVertOverlap(x, y1, y2, others) {
+function hasVertOverlap(x, y1, y2, others, minGap) {
   if (!others || !others.length) return false;
+  const tol = minGap || 12;
   const lo = Math.min(y1, y2), hi = Math.max(y1, y2);
   for (const pts of others) {
     if (!pts || pts.length < 2) continue;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (Math.abs(a.x - b.x) > 1) continue;
-      if (Math.abs(a.x - x) < 7 && Math.max(lo, Math.min(a.y, b.y)) < Math.min(hi, Math.max(a.y, b.y)) - 2) return true;
+      if (Math.abs(a.x - x) < tol && Math.max(lo, Math.min(a.y, b.y)) < Math.min(hi, Math.max(a.y, b.y)) - 2) return true;
     }
   }
   return false;
 }
 
+// Count existing vertical stems inside [lo, hi] that overlap [y1, y2].
+function countVertInGap(lo, hi, y1, y2, others) {
+  if (!others || !others.length) return 0;
+  const yLo = Math.min(y1, y2), yHi = Math.max(y1, y2);
+  let count = 0;
+  for (const pts of others) {
+    if (!pts || pts.length < 2) continue;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.x - b.x) > 1) continue;
+      if (a.x >= lo && a.x <= hi && Math.max(yLo, Math.min(a.y, b.y)) < Math.min(yHi, Math.max(a.y, b.y)) - 2) {
+        count++; break;
+      }
+    }
+  }
+  return count;
+}
+
 // Check if horizontal line at y over [x1, x2] collides with any horizontal segment in `others`.
-function hasHorizOverlap(y, x1, x2, others) {
+function hasHorizOverlap(y, x1, x2, others, minGap) {
   if (!others || !others.length) return false;
+  const tol = minGap || 12;
   const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
   for (const pts of others) {
     if (!pts || pts.length < 2) continue;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (Math.abs(a.y - b.y) > 1) continue;
-      if (Math.abs(a.y - y) < 7 && Math.max(lo, Math.min(a.x, b.x)) < Math.min(hi, Math.max(a.x, b.x)) - 8) return true;
+      if (Math.abs(a.y - y) < tol && Math.max(lo, Math.min(a.x, b.x)) < Math.min(hi, Math.max(a.x, b.x)) - 8) return true;
     }
   }
   return false;
 }
 
-// Pick a visible X for the vertical bend (never hidden under a middle frame) and avoid overlapping stems.
-function pickVisibleStemX(p0, p3, da, midFrames, others) {
-  let lo = Math.min(p0.x, p3.x), hi = Math.max(p0.x, p3.x);
+// Count existing horizontal segments sharing the same corridor (±72px around targetY) over [x1, x2].
+function countHorizInCorridor(targetY, x1, x2, others) {
+  if (!others || !others.length) return 0;
+  const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
+  let count = 0;
+  for (const pts of others) {
+    if (!pts || pts.length < 2) continue;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.y - b.y) > 1) continue;
+      if (Math.abs(a.y - targetY) <= 72 && Math.max(lo, Math.min(a.x, b.x)) < Math.min(hi, Math.max(a.x, b.x)) - 8) {
+        count++; break;
+      }
+    }
+  }
+  return count;
+}
+
+// Pick a visible X for the vertical bend (never hidden under a middle frame) with gap-aware dynamic pitch.
+function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
+  let lo = Math.min(p0.x, p3.x) + 16, hi = Math.max(p0.x, p3.x) - 16;
   let mx = (p0.x + p3.x) / 2;
   const yLo = Math.min(p0.y, p3.y), yHi = Math.max(p0.y, p3.y);
   const blockers = (midFrames || []).filter(F =>
     F && F.w > 0 && F.h > 0 &&
-    F.x + F.w > lo + 4 && F.x < hi - 4 &&
+    F.x + F.w > Math.min(p0.x, p3.x) + 4 && F.x < Math.max(p0.x, p3.x) - 4 &&
     F.y < yHi + 8 && F.y + F.h > yLo - 8
   );
   if (blockers.length) {
@@ -96,44 +148,56 @@ function pickVisibleStemX(p0, p3, da, midFrames, others) {
     if (insideBlocker) {
       if (da.x > 0) {
         const first = blockers.slice().sort((a, b) => a.x - b.x)[0];
-        if (first.x > p0.x + 12) { lo = p0.x + 8; hi = first.x - 8; mx = (p0.x + first.x) / 2; }
+        if (first.x > p0.x + 20) { lo = p0.x + 16; hi = first.x - 16; mx = (p0.x + first.x) / 2; }
       } else {
         const first = blockers.slice().sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
-        if (first.x + first.w < p0.x - 12) { lo = first.x + first.w + 8; hi = p0.x - 8; mx = (first.x + first.w + p0.x) / 2; }
+        if (first.x + first.w < p0.x - 20) { lo = first.x + first.w + 16; hi = p0.x - 16; mx = (first.x + first.w + p0.x) / 2; }
       }
     }
   }
-  // Spread overlapping vertical stems in the same gap
-  if (hasVertOverlap(mx, p0.y, p3.y, others)) {
-    for (const step of [10, -10, 20, -20, 30, -30]) {
-      const cand = mx + step;
-      if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others)) { mx = cand; break; }
+  const gapW = Math.max(0, hi - lo);
+  const vCount = countVertInGap(lo - 16, hi + 16, p0.y, p3.y, others);
+  const pitch = computeVerticalStemPitch(gapW, vCount, strokeWidth);
+  const tol = Math.max(8, Math.floor(pitch * 0.75));
+  if (hasVertOverlap(mx, p0.y, p3.y, others, tol)) {
+    for (let k = 1; k <= 6; k++) {
+      for (const sign of [1, -1]) {
+        const cand = mx + sign * k * pitch;
+        if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others, tol)) {
+          return cand;
+        }
+      }
     }
   }
   return mx;
 }
 
-// Pick a non-overlapping horizontal lane Y when multiple lines share the same height across a swimlane.
-function pickFreeLaneY(targetY, x1, x2, others) {
-  if (!hasHorizOverlap(targetY, x1, x2, others)) return targetY;
-  for (const dy of [12, -12, 24, -24, 36, -36]) {
-    if (!hasHorizOverlap(targetY + dy, x1, x2, others)) return targetY + dy;
+// Pick a non-overlapping horizontal lane Y with dynamic tiered pitch (24 / 18 / 14px).
+function pickFreeLaneY(targetY, x1, x2, others, strokeWidth) {
+  const hCount = countHorizInCorridor(targetY, x1, x2, others);
+  const pitch = computeHorizontalPitch(hCount, strokeWidth);
+  const tol = Math.max(8, Math.floor(pitch * 0.75));
+  if (!hasHorizOverlap(targetY, x1, x2, others, tol)) return targetY;
+  for (let k = 1; k <= 6; k++) {
+    for (const sign of [1, -1]) {
+      const cand = targetY + sign * k * pitch;
+      if (!hasHorizOverlap(cand, x1, x2, others, tol)) return cand;
+    }
   }
   return targetY;
 }
 
 // Both ends horizontal (exit dir da.x, entry-side normal db.x).
-function routeHH(p0, p3, da, db, A, B, gap, midFrames, others) {
+function routeHH(p0, p3, da, db, A, B, gap, midFrames, others, strokeWidth) {
   const off = gap + STUB;
   if (da.x === -db.x && (p3.x - p0.x) * da.x > 0) {            // facing each other
-    const mx = pickVisibleStemX(p0, p3, da, midFrames, others);
-    const laneY = pickFreeLaneY(p3.y, mx, p3.x, others);
+    const mx = pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth);
+    const laneY = pickFreeLaneY(p3.y, mx, p3.x, others, strokeWidth);
     if (Math.abs(p0.y - p3.y) < 0.5 && Math.abs(laneY - p3.y) < 0.5) return [p0, p3];
     if (Math.abs(laneY - p3.y) < 0.5) {
       return [p0, { x: mx, y: p0.y }, { x: mx, y: p3.y }, p3];
     }
-    // Parallel lane offset: enter laneY in the first visible gap, exit back to p3.y in the last gap
-    const endGapX = da.x > 0 ? Math.max(mx + 12, p3.x - 20) : Math.min(mx - 12, p3.x + 20);
+    const endGapX = da.x > 0 ? Math.max(mx + 16, p3.x - 24) : Math.min(mx - 16, p3.x + 24);
     return [p0, { x: mx, y: p0.y }, { x: mx, y: laneY }, { x: endGapX, y: laneY }, { x: endGapX, y: p3.y }, p3];
   }
   if (da.x === db.x) {                                           // same direction → U shape
@@ -360,7 +424,7 @@ function route(A, B, s, EA, EB, frames, others) {
   const q0 = pushToEdge(p0, da, EA), q3 = pushToEdge(p3, db, EB);
   const hA = da.x !== 0, hB = db.x !== 0;
   let pts;
-  if (hA && hB) pts = routeHH(q0, q3, da, db, EA, EB, gap, s._directFrames, others);
+  if (hA && hB) pts = routeHH(q0, q3, da, db, EA, EB, gap, s._directFrames, others, s.width);
   else if (!hA && !hB) pts = routeHH(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db), swapBox(EA), swapBox(EB), gap, null, null).map(swapXY);
   else if (hA) pts = routeHV(q0, q3, da, db);
   else pts = routeHV(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db)).map(swapXY);

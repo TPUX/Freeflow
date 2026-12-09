@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch };', ctx);
   return ctx.__exports;
 }
 
@@ -115,10 +115,21 @@ test('RoutingModule: visible-gap bend keeps vertical bend outside middle frame a
   // Entering and exiting F2 at exact same collinear Y (420)
   assert.equal(bendVerts[1].y, 420);
 
-  // 2. Parallel lane offset: when another horizontal line already occupies y=420 across x=350..800, offset by 12px
+  // 2. Dynamic tiered parallel lane offset: 1 conflicting line -> 24px pitch
   const existing = [[{ x: 350, y: 420 }, { x: 800, y: 420 }]];
   const r2 = route(A, B, s1, F1, F3, null, existing);
-  assert.equal(r2.verts.some(p => p.y === 432 || p.y === 408), true, 'Expected 12px parallel lane offset');
+  assert.equal(r2.verts.some(p => p.y === 444 || p.y === 396), true, 'Expected 24px dynamic lane offset for 2-line corridor');
+});
+
+test('RoutingModule: dynamic pitch tiers adapt to line count, gap width, and stroke weight', () => {
+  const { computeHorizontalPitch, computeVerticalStemPitch } = loadRoutingModule();
+  assert.equal(computeHorizontalPitch(1, 2), 24);
+  assert.equal(computeHorizontalPitch(3, 2), 18);
+  assert.equal(computeHorizontalPitch(5, 2), 14);
+  assert.equal(computeHorizontalPitch(5, 4), 20); // scales with 4px stroke
+
+  assert.equal(computeVerticalStemPitch(220, 1, 2), 28); // roomy gap caps at 28px
+  assert.equal(computeVerticalStemPitch(80, 3, 2), 16);  // tight gap floors at 16px
 });
 
 test('InlineLabelSessionModule: enforces empty/untouched placeholder auto-delete invariant across all exit paths', async () => {

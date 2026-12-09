@@ -91,6 +91,6 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 15;   // 15: visible-gap bend (no underground bends) + parallel lane offset; 14: visible-gap label anchor
+const RENDER_VERSION = 16;   // 16: dynamic tiered pitch (24/18/14px horizontal, 16-28px gap-aware vertical stems)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
