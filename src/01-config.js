@@ -64,11 +64,11 @@ function applyTone(lab, tone) {
 
 const DEFAULTS = {
   path: 'elbow',        // elbow | curved | straight
-  startCap: 'NONE',
-  endCap: 'ARROW_LINES',
+  startCap: 'CIRCLE_FILLED',
+  endCap: 'ARROW_EQUILATERAL',
   color: '#FF9500',     // default line: Toolkit orange (transition)
   width: 2,
-  dashed: true,
+  dashed: false,
   radius: 8,
   gap: 0,              // connectors always touch the frame edges
   startSide: 'auto',   // auto (shortest path) | top | right | bottom | left
@@ -84,11 +84,11 @@ const DEFAULTS = {
 };
 const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'routing', 'layerOrder', 'labelPos', 'labelStyle', 'tone'];
 const DEFAULT_PRESETS = [
-  { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'yes', name: 'Yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
+  { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'yes', name: 'Yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
 const RENDER_VERSION = 25;   // 25: keep corner slide strictly on the active horizontal leg (never cross into empty air)

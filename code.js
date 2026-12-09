@@ -68,11 +68,11 @@ function applyTone(lab, tone) {
 
 const DEFAULTS = {
   path: 'elbow',        // elbow | curved | straight
-  startCap: 'NONE',
-  endCap: 'ARROW_LINES',
+  startCap: 'CIRCLE_FILLED',
+  endCap: 'ARROW_EQUILATERAL',
   color: '#FF9500',     // default line: Toolkit orange (transition)
   width: 2,
-  dashed: true,
+  dashed: false,
   radius: 8,
   gap: 0,              // connectors always touch the frame edges
   startSide: 'auto',   // auto (shortest path) | top | right | bottom | left
@@ -88,11 +88,11 @@ const DEFAULTS = {
 };
 const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'routing', 'layerOrder', 'labelPos', 'labelStyle', 'tone'];
 const DEFAULT_PRESETS = [
-  { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'yes', name: 'Yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
+  { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'yes', name: 'Yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
 const RENDER_VERSION = 25;   // 25: keep corner slide strictly on the active horizontal leg (never cross into empty air)
@@ -3831,13 +3831,13 @@ async function handleMessage(msg) {
           builtIn: false
         };
         presets = presets.concat([item]);
-        figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+        figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
       }
       break;
     }
     case 'delete-preset': {
       presets = presets.filter(x => x.id !== msg.id || x.builtIn);
-      figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+      figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
       break;
     }
     case 'nudge-side': await nudgeSide(msg.which, msg.side); break;
@@ -3900,8 +3900,17 @@ async function init() {
     if (saved) settings = Object.assign({}, DEFAULTS, saved);
   } catch (e) { /* ignore */ }
   try {
-    const savedPresets = await figma.clientStorage.getAsync('presets_v1');
-    if (Array.isArray(savedPresets) && savedPresets.length) presets = savedPresets;
+    const savedV2 = await figma.clientStorage.getAsync('presets_v2');
+    if (Array.isArray(savedV2) && savedV2.length) {
+      // Always keep latest built-in definitions while preserving user custom presets
+      const custom = savedV2.filter(p => p && !p.builtIn);
+      presets = DEFAULT_PRESETS.concat(custom);
+    } else {
+      const legacy = await figma.clientStorage.getAsync('presets_v1');
+      const custom = Array.isArray(legacy) ? legacy.filter(p => p && !p.builtIn) : [];
+      presets = DEFAULT_PRESETS.concat(custom);
+      figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
+    }
   } catch (e) { /* ignore */ }
   // Preserve user's last style & presets instead of resetting every session
   settings.labelStyle = settings.labelStyle || 'chip';
@@ -3999,7 +4008,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '23';
+const ENGINE_VERSION = '24';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

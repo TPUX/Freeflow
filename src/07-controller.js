@@ -816,13 +816,13 @@ async function handleMessage(msg) {
           builtIn: false
         };
         presets = presets.concat([item]);
-        figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+        figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
       }
       break;
     }
     case 'delete-preset': {
       presets = presets.filter(x => x.id !== msg.id || x.builtIn);
-      figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+      figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
       break;
     }
     case 'nudge-side': await nudgeSide(msg.which, msg.side); break;
@@ -885,8 +885,17 @@ async function init() {
     if (saved) settings = Object.assign({}, DEFAULTS, saved);
   } catch (e) { /* ignore */ }
   try {
-    const savedPresets = await figma.clientStorage.getAsync('presets_v1');
-    if (Array.isArray(savedPresets) && savedPresets.length) presets = savedPresets;
+    const savedV2 = await figma.clientStorage.getAsync('presets_v2');
+    if (Array.isArray(savedV2) && savedV2.length) {
+      // Always keep latest built-in definitions while preserving user custom presets
+      const custom = savedV2.filter(p => p && !p.builtIn);
+      presets = DEFAULT_PRESETS.concat(custom);
+    } else {
+      const legacy = await figma.clientStorage.getAsync('presets_v1');
+      const custom = Array.isArray(legacy) ? legacy.filter(p => p && !p.builtIn) : [];
+      presets = DEFAULT_PRESETS.concat(custom);
+      figma.clientStorage.setAsync('presets_v2', presets).catch(() => {});
+    }
   } catch (e) { /* ignore */ }
   // Preserve user's last style & presets instead of resetting every session
   settings.labelStyle = settings.labelStyle || 'chip';
