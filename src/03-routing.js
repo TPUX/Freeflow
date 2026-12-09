@@ -607,7 +607,28 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
   const best = visible
     .filter(g => g.len >= maxLen - 12)
     .sort((x, y) => x.dist - y.dist)[0];
-  return { x: best.x, y: best.y, dir: best.dir };
+  // Compute horizontal corridor width between nearest left/right frames at best.y
+  let gapWidth = (best.dir && Math.abs(best.dir.x) >= Math.abs(best.dir.y)) ? best.len : 0;
+  if (frameBoxes && frameBoxes.length) {
+    let leftEdge = -Infinity, rightEdge = Infinity;
+    for (const R of frameBoxes) {
+      if (!R || R.w <= 0 || R.h <= 0) continue;
+      if (best.y < R.y - 4 || best.y > R.y + R.h + 4) continue;
+      if (R.x + R.w <= best.x + 2 && R.x + R.w > leftEdge) leftEdge = R.x + R.w;
+      if (R.x >= best.x - 2 && R.x < rightEdge) rightEdge = R.x;
+    }
+    if (isFinite(leftEdge) && isFinite(rightEdge) && rightEdge > leftEdge) {
+      gapWidth = rightEdge - leftEdge;
+    }
+  }
+  return { x: best.x, y: best.y, dir: best.dir, gapWidth };
+}
+
+// Pure helper: adaptive max width for Chip labels based on inter-frame gap width.
+// Keeps labels inside narrow gaps without colliding with adjacent screens, while staying generous in wide gaps.
+function computeChipMaxWidth(gapWidth) {
+  if (!gapWidth || !isFinite(gapWidth) || gapWidth <= 0) return 180;
+  return Math.round(Math.max(120, Math.min(200, gapWidth - 24)));
 }
 
 // Pure CAD-style crossing break helper:
@@ -615,7 +636,7 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
 // horizontal crossings in `others`, leaving a clear gap inside the same single VectorNetwork.
 function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
   const r = Math.max(0, Number(radius) || 0);
-  const gh = Math.max(5, Number(gapHalf) || 6);
+  const gh = Math.max(4, Number(gapHalf) || 4);
   const lastIdx = verts.length - 1;
   if (!verts || verts.length < 2) return { vertices: [], segments: [] };
 

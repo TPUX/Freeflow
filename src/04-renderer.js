@@ -132,6 +132,7 @@ async function draw(v) {
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
 
   // Option B ("Subway Tunnel") split-Z rendering:
   // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
@@ -165,7 +166,7 @@ async function draw(v) {
   const hasEndOv = !putMainInFront && !!tunnel.endSeg;
   let vertices, segments;
   if (s.path === 'elbow') {
-    const gapHalf = Math.max(6, Math.round(w * 3));
+    const gapHalf = Math.max(4, Math.round(w * 2));
     const net = buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius);
     vertices = net.vertices.map(p => ({
       x: p.x - minX,
@@ -252,7 +253,7 @@ async function draw(v) {
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
-  await placeLabel(v, d, labelMid, labelDir, s);
+  await placeLabel(v, d, labelMid, labelDir, s, labelGapW);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -305,7 +306,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s) {
+async function placeLabel(v, d, mid, dir, s, labelGapW) {
   let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
@@ -395,10 +396,25 @@ async function placeLabel(v, d, mid, dir, s) {
   if (want === 'chip') {
     const innerChip = lab.type === 'GROUP' ? lab.children[0] : lab;
     const isPh = !!(d.isPlaceholder && (text === INLINE_PLACEHOLDER || text === PLACEHOLDER));
+    const maxW = computeChipMaxWidth(labelGapW);
+    const maxTextW = Math.max(80, maxW - 20);
     if (innerChip) {
+      setNum(innerChip, 'cornerRadius', 12);
       setNum(innerChip, 'opacity', isPh ? 0.82 : 1);
       setDash(innerChip, isPh ? [3, 3] : []);
     }
+    try {
+      await figma.loadFontAsync(t.fontName);
+      t.lineHeight = { unit: 'PIXELS', value: 16 };
+      t.textTruncation = 'DISABLED';
+    } catch (e) { /* mixed fonts */ }
+    // Adaptive wrap: short text hugs cleanly as a pill; long text wraps within gap-aware maxW without truncating.
+    t.textAutoResize = 'WIDTH_AND_HEIGHT';
+    if (t.width > maxTextW) {
+      t.textAutoResize = 'HEIGHT';
+      t.resize(maxTextW, Math.max(16, t.height));
+    }
+    spd(lab, 'maxW', String(maxW));
     setNum(t, 'opacity', isPh ? 0.72 : 1);
   }
   d.labelSynced = t.characters;
@@ -455,6 +471,20 @@ async function placeLabel(v, d, mid, dir, s) {
 // so the card never spills down over the line below it.
 function anchorLabelGrowth(lab) {
   if (!alive(lab)) return false;
+  // Live-wrap chip labels while typing on the canvas so they stay inside the gap maxW
+  if (gpd(lab, 'style') === 'chip') {
+    const maxW = parseFloat(gpd(lab, 'maxW')) || 180;
+    const maxTextW = Math.max(80, maxW - 20);
+    const t = labelTextNode(lab);
+    if (t) {
+      try {
+        if (t.textAutoResize === 'WIDTH_AND_HEIGHT' && t.width > maxTextW) {
+          t.textAutoResize = 'HEIGHT';
+          t.resize(maxTextW, Math.max(16, t.height));
+        }
+      } catch (e) { /* ignore live resize errors */ }
+    }
+  }
   const h = lab.height, w = lab.width;
   const prev = parseFloat(gpd(lab, 'h'));
   let moved = false;
@@ -493,7 +523,7 @@ function buildChip() {
   lab.counterAxisAlignItems = 'CENTER';
   lab.paddingLeft = lab.paddingRight = 10;
   lab.paddingTop = lab.paddingBottom = 4;
-  lab.cornerRadius = 999;
+  lab.cornerRadius = 12;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
   lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
@@ -502,6 +532,8 @@ function buildChip() {
   t.name = 'Label text';
   t.fontName = LABEL_BOLD;
   t.fontSize = 12;
+  t.lineHeight = { unit: 'PIXELS', value: 16 };
+  t.textTruncation = 'DISABLED';
   t.fills = [{ type: 'SOLID', color: WHITE }];
   t.textAutoResize = 'WIDTH_AND_HEIGHT';
   lab.appendChild(t);

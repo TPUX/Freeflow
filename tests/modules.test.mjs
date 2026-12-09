@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth };', ctx);
   return ctx.__exports;
 }
 
@@ -220,8 +220,8 @@ test('RoutingModule: buildElbowNetworkWithGaps breaks vertical segments at horiz
   ];
   // Another line crosses horizontally at y=300 from x=240 to x=600
   const others = [[{ x: 240, y: 300 }, { x: 600, y: 300 }]];
-  const net = buildElbowNetworkWithGaps(verts, others, 6, 8);
-  // 4 original vertices + 2 cut vertices = 6 vertices; 2 chains => 4 segments (broken between y=294 and y=306)
+  const net = buildElbowNetworkWithGaps(verts, others, 4, 8);
+  // 4 original vertices + 2 cut vertices = 6 vertices; 2 chains => 4 segments (broken between y=296 and y=304)
   assert.equal(net.vertices.length, 6);
   assert.equal(net.segments.length, 4);
   assert.equal(net.vertices[0].isStart, true);
@@ -229,8 +229,16 @@ test('RoutingModule: buildElbowNetworkWithGaps breaks vertical segments at horiz
   // Original corners keep radius 8; cut endpoints have radius 0
   assert.equal(net.vertices[1].cornerRadius, 8);
   assert.equal(net.vertices[2].cornerRadius, 0);
-  assert.equal(net.vertices[2].y, 294);
-  assert.equal(net.vertices[3].y, 306);
+  assert.equal(net.vertices[2].y, 296);
+  assert.equal(net.vertices[3].y, 304);
   assert.equal(net.vertices[3].cornerRadius, 0);
   assert.equal(net.vertices[4].cornerRadius, 8);
+});
+
+test('RoutingModule: computeChipMaxWidth adapts to inter-frame gap width within [120, 200]', () => {
+  const { computeChipMaxWidth } = loadRoutingModule();
+  assert.equal(computeChipMaxWidth(0), 180);     // fallback when no surrounding frames
+  assert.equal(computeChipMaxWidth(100), 120);   // narrow gap clamped to 120px floor
+  assert.equal(computeChipMaxWidth(164), 140);   // 164 - 24 = 140px
+  assert.equal(computeChipMaxWidth(320), 200);   // wide gap capped at 200px ceiling
 });

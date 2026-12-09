@@ -95,7 +95,7 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 18;   // 18: peer ver=-1 invalidation for CAD crossing gap sync & heal
+const RENDER_VERSION = 19;   // 19: 4px CAD crossing gap + adaptive gap-width chip wrapping (12px radius, no truncation)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -859,7 +859,28 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
   const best = visible
     .filter(g => g.len >= maxLen - 12)
     .sort((x, y) => x.dist - y.dist)[0];
-  return { x: best.x, y: best.y, dir: best.dir };
+  // Compute horizontal corridor width between nearest left/right frames at best.y
+  let gapWidth = (best.dir && Math.abs(best.dir.x) >= Math.abs(best.dir.y)) ? best.len : 0;
+  if (frameBoxes && frameBoxes.length) {
+    let leftEdge = -Infinity, rightEdge = Infinity;
+    for (const R of frameBoxes) {
+      if (!R || R.w <= 0 || R.h <= 0) continue;
+      if (best.y < R.y - 4 || best.y > R.y + R.h + 4) continue;
+      if (R.x + R.w <= best.x + 2 && R.x + R.w > leftEdge) leftEdge = R.x + R.w;
+      if (R.x >= best.x - 2 && R.x < rightEdge) rightEdge = R.x;
+    }
+    if (isFinite(leftEdge) && isFinite(rightEdge) && rightEdge > leftEdge) {
+      gapWidth = rightEdge - leftEdge;
+    }
+  }
+  return { x: best.x, y: best.y, dir: best.dir, gapWidth };
+}
+
+// Pure helper: adaptive max width for Chip labels based on inter-frame gap width.
+// Keeps labels inside narrow gaps without colliding with adjacent screens, while staying generous in wide gaps.
+function computeChipMaxWidth(gapWidth) {
+  if (!gapWidth || !isFinite(gapWidth) || gapWidth <= 0) return 180;
+  return Math.round(Math.max(120, Math.min(200, gapWidth - 24)));
 }
 
 // Pure CAD-style crossing break helper:
@@ -867,7 +888,7 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
 // horizontal crossings in `others`, leaving a clear gap inside the same single VectorNetwork.
 function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
   const r = Math.max(0, Number(radius) || 0);
-  const gh = Math.max(5, Number(gapHalf) || 6);
+  const gh = Math.max(4, Number(gapHalf) || 4);
   const lastIdx = verts.length - 1;
   if (!verts || verts.length < 2) return { vertices: [], segments: [] };
 
@@ -1103,6 +1124,7 @@ async function draw(v) {
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
 
   // Option B ("Subway Tunnel") split-Z rendering:
   // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
@@ -1136,7 +1158,7 @@ async function draw(v) {
   const hasEndOv = !putMainInFront && !!tunnel.endSeg;
   let vertices, segments;
   if (s.path === 'elbow') {
-    const gapHalf = Math.max(6, Math.round(w * 3));
+    const gapHalf = Math.max(4, Math.round(w * 2));
     const net = buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius);
     vertices = net.vertices.map(p => ({
       x: p.x - minX,
@@ -1223,7 +1245,7 @@ async function draw(v) {
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
-  await placeLabel(v, d, labelMid, labelDir, s);
+  await placeLabel(v, d, labelMid, labelDir, s, labelGapW);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -1276,7 +1298,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s) {
+async function placeLabel(v, d, mid, dir, s, labelGapW) {
   let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
@@ -1366,10 +1388,25 @@ async function placeLabel(v, d, mid, dir, s) {
   if (want === 'chip') {
     const innerChip = lab.type === 'GROUP' ? lab.children[0] : lab;
     const isPh = !!(d.isPlaceholder && (text === INLINE_PLACEHOLDER || text === PLACEHOLDER));
+    const maxW = computeChipMaxWidth(labelGapW);
+    const maxTextW = Math.max(80, maxW - 20);
     if (innerChip) {
+      setNum(innerChip, 'cornerRadius', 12);
       setNum(innerChip, 'opacity', isPh ? 0.82 : 1);
       setDash(innerChip, isPh ? [3, 3] : []);
     }
+    try {
+      await figma.loadFontAsync(t.fontName);
+      t.lineHeight = { unit: 'PIXELS', value: 16 };
+      t.textTruncation = 'DISABLED';
+    } catch (e) { /* mixed fonts */ }
+    // Adaptive wrap: short text hugs cleanly as a pill; long text wraps within gap-aware maxW without truncating.
+    t.textAutoResize = 'WIDTH_AND_HEIGHT';
+    if (t.width > maxTextW) {
+      t.textAutoResize = 'HEIGHT';
+      t.resize(maxTextW, Math.max(16, t.height));
+    }
+    spd(lab, 'maxW', String(maxW));
     setNum(t, 'opacity', isPh ? 0.72 : 1);
   }
   d.labelSynced = t.characters;
@@ -1426,6 +1463,20 @@ async function placeLabel(v, d, mid, dir, s) {
 // so the card never spills down over the line below it.
 function anchorLabelGrowth(lab) {
   if (!alive(lab)) return false;
+  // Live-wrap chip labels while typing on the canvas so they stay inside the gap maxW
+  if (gpd(lab, 'style') === 'chip') {
+    const maxW = parseFloat(gpd(lab, 'maxW')) || 180;
+    const maxTextW = Math.max(80, maxW - 20);
+    const t = labelTextNode(lab);
+    if (t) {
+      try {
+        if (t.textAutoResize === 'WIDTH_AND_HEIGHT' && t.width > maxTextW) {
+          t.textAutoResize = 'HEIGHT';
+          t.resize(maxTextW, Math.max(16, t.height));
+        }
+      } catch (e) { /* ignore live resize errors */ }
+    }
+  }
   const h = lab.height, w = lab.width;
   const prev = parseFloat(gpd(lab, 'h'));
   let moved = false;
@@ -1464,7 +1515,7 @@ function buildChip() {
   lab.counterAxisAlignItems = 'CENTER';
   lab.paddingLeft = lab.paddingRight = 10;
   lab.paddingTop = lab.paddingBottom = 4;
-  lab.cornerRadius = 999;
+  lab.cornerRadius = 12;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
   lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
@@ -1473,6 +1524,8 @@ function buildChip() {
   t.name = 'Label text';
   t.fontName = LABEL_BOLD;
   t.fontSize = 12;
+  t.lineHeight = { unit: 'PIXELS', value: 16 };
+  t.textTruncation = 'DISABLED';
   t.fills = [{ type: 'SOLID', color: WHITE }];
   t.textAutoResize = 'WIDTH_AND_HEIGHT';
   lab.appendChild(t);
@@ -3242,7 +3295,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '9';
+const ENGINE_VERSION = '10';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
