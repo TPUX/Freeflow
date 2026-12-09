@@ -250,16 +250,23 @@ async function connectSelected() {
   ffNotify('Freeflow: drew ' + count + ' connector' + (count === 1 ? '' : 's'));
 }
 
-async function restyleSelected() {
+async function restyleSelected(applyColor = false) {
   const cons = await selectedConnectors();
   for (const c of cons) {
     const d = readData(c); if (!d) continue;
-    const keep = d.style && d.style.labelStyle, keepTone = (d.style && d.style.tone) || '';
-    d.style = Object.assign(styleOf(settings), { labelStyle: keep || 'chip', tone: keepTone });
-    if (keepTone && settings.color === DEFAULTS.color) d.style.color = keepTone;   // panel edits don't undo the element color
+    const keep = d.style && d.style.labelStyle;
+    const keepTone = (d.style && d.style.tone) || '';
+    const keepColor = d.style && d.style.color;
+    d.style = Object.assign(styleOf(settings), { labelStyle: keep || 'chip' });
+    if (!applyColor) {
+      // Non-color edits (width, caps, path, radius) preserve each selected connector's own color/tone
+      if (keepTone) d.style.tone = keepTone;
+      if (keepColor) d.style.color = keepColor;
+    }
     writeData(c, d);
     await draw(c);
   }
+  if (cons.length) await refreshToolbar();
   return cons.length;
 }
 
@@ -766,13 +773,14 @@ async function handleMessage(msg) {
   switch (msg.type) {
     case 'settings': {
       const prevColor = settings.color;
+      const colorChanged = !!(msg.settings && msg.settings.color && String(msg.settings.color).toUpperCase() !== String(prevColor).toUpperCase());
       settings = Object.assign({}, DEFAULTS, settings, msg.settings, { auto: autoConnect, mode: 'chain', labelStyle: 'chip' });
-      if (msg.settings && msg.settings.color && String(msg.settings.color).toUpperCase() !== String(prevColor).toUpperCase()) {
+      if (colorChanged) {
         const hex = String(msg.settings.color).toUpperCase();
-        settings.tone = FLOW_COLORS.some(([, h]) => h === hex) ? hex : '';
+        settings.tone = FLOW_COLORS.some(([, h]) => h === hex) ? hex : hex;
       }
       figma.clientStorage.setAsync('settings', settings).catch(() => {});
-      if (msg.applyToSelection) await restyleSelected();
+      if (msg.applyToSelection) await restyleSelected(colorChanged);
       break;
     }
     case 'toggle-auto': await setAutoConnect(!autoConnect); break;
@@ -781,12 +789,12 @@ async function handleMessage(msg) {
     case 'apply-preset': {
       const p = presets.find(x => x.id === msg.id);
       if (p) {
-        const patch = { color: p.color, dashed: !!p.dashed, path: p.path, startCap: p.startCap, endCap: p.endCap, width: p.width, radius: p.radius, routing: p.routing || 'direct', layerOrder: p.layerOrder || 'behind' };
         const hex = String(p.color || '').toUpperCase();
-        patch.tone = FLOW_COLORS.some(([, h]) => h === hex) ? hex : '';
+        const patch = { color: p.color, tone: hex, dashed: !!p.dashed, path: p.path, startCap: p.startCap, endCap: p.endCap, width: p.width, radius: p.radius, routing: p.routing || 'direct', layerOrder: p.layerOrder || 'behind' };
         settings = Object.assign({}, DEFAULTS, settings, patch, { auto: autoConnect, mode: 'chain' });
         figma.clientStorage.setAsync('settings', settings).catch(() => {});
-        await restyleSelected();
+        try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
+        await restyleSelected(true);
       }
       break;
     }
