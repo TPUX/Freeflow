@@ -279,3 +279,16 @@ test('RoutingModule: placeChipAvoidingCorners lifts or slides chip so elbow corn
   assert.equal(slid.cy, 200);
   assert.ok(slid.cx + 20 <= 400 - 10, `expected slid chip right (${slid.cx + 20}) clear of bend x=400`);
 });
+
+test('RoutingModule: pickVisibleLabelPoint prefers unoccupied straight segment over one covered by another label', () => {
+  const { pickVisibleLabelPoint } = loadRoutingModule();
+  const F1 = { x: 0, y: 0, w: 300, h: 600 };
+  const F2 = { x: 600, y: 0, w: 300, h: 600 };
+  const pts = [{ x: 220, y: 200 }, { x: 450, y: 200 }, { x: 450, y: 340 }, { x: 680, y: 340 }];
+  // Another connector's label sits on the upper-left segment around (375, 195)
+  const otherLabels = [{ x: 310, y: 170, w: 130, h: 52 }];
+  const anchor = pickVisibleLabelPoint(pts, [F1, F2], 8, otherLabels);
+  // Should automatically jump to the clean lower-right segment at y=340
+  assert.equal(anchor.y, 340);
+  assert.ok(anchor.x > 450 && anchor.x < 600);
+});

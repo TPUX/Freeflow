@@ -91,6 +91,6 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 22;   // 22: wrap chip labels to actual corner-free straight-segment width so they stay centered on-line
+const RENDER_VERSION = 25;   // 25: keep corner slide strictly on the active horizontal leg (never cross into empty air)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

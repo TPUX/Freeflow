@@ -637,7 +637,7 @@ function segBoxClip(ax, ay, bx, by, R) {
 // Computes both the full inter-frame gap [gapLeft, gapRight] AND the exact corner-free straight
 // segment [segLeft, segRight] so Chip labels wrap to the actual available straight-line width
 // instead of overflowing a bend corner or getting kicked off the line.
-function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
+function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius, otherLabelBoxes) {
   if (!pts || pts.length < 2) return null;
   if (!frameBoxes || !frameBoxes.length) {
     const pm = polyMid(pts);
@@ -690,12 +690,25 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
           segWidth = Math.max(0, segRight - segLeft);
           if (segWidth > 0) px = (segLeft + segRight) / 2;
         }
+        // Check if this candidate anchor collides with another connector's existing Chip label
+        let hitsOtherLabel = false;
+        if (otherLabelBoxes && otherLabelBoxes.length) {
+          for (let k = 0; k < otherLabelBoxes.length; k++) {
+            const Lbox = otherLabelBoxes[k];
+            if (!Lbox) continue;
+            if (px >= Lbox.x - 24 && px <= Lbox.x + Lbox.w + 24 && py >= Lbox.y - 16 && py <= Lbox.y + Lbox.h + 16) {
+              hitsOtherLabel = true;
+              break;
+            }
+          }
+        }
         visible.push({
           len,
           isHoriz,
           segLeft,
           segRight,
           segWidth,
+          hitsOtherLabel,
           dist: accLen + um * L,
           x: px,
           y: py,
@@ -715,8 +728,11 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
     return { x: pm.x, y: pm.y, dir: pm.dir, gapWidth: 0, gapLeft: null, gapRight: null, segWidth: 0, segLeft: null, segRight: null };
   }
   const horizVisible = visible.filter(g => g.isHoriz);
-  const pool = horizVisible.length ? horizVisible : visible;
+  let pool = horizVisible.length ? horizVisible : visible;
+  // Prefer a usable segment (>= 48px) that does NOT collide with another connector's label
   const metric = g => (g.isHoriz ? g.segWidth : g.len);
+  const clearPool = pool.filter(g => !g.hitsOtherLabel && metric(g) >= 48);
+  if (clearPool.length) pool = clearPool;
   let maxScore = 0;
   for (const g of pool) if (metric(g) > maxScore) maxScore = metric(g);
   // Among segments within 12px of the widest usable straight run, pick the one closest to start (left-to-right reading).
@@ -797,21 +813,23 @@ function placeChipAvoidingCorners(cx, cy, bw, bh, pts, gapLeft, gapRight, radius
     const inY = p.y > cy - bh / 2 - 4 && p.y < cy + bh / 2 + 4;
     if (inX && inY) {
       const prev = pts[i - 1], next = pts[i + 1];
-      // Determine which way the vertical leg turns away from this corner
-      const vertDy = Math.abs(next.x - p.x) < 0.5 ? (next.y - p.y) : (prev.y - p.y);
-      hitCorner = { x: p.x, y: p.y, vertDy };
+      // Determine which way the vertical leg turns away from this corner AND which side the horizontal leg lies on
+      const nextIsVert = Math.abs(next.x - p.x) < 0.5;
+      const vertDy = nextIsVert ? (next.y - p.y) : (prev.y - p.y);
+      const horizDx = nextIsVert ? (prev.x - p.x) : (next.x - p.x);
+      hitCorner = { x: p.x, y: p.y, vertDy, horizDx };
       break;
     }
   }
   if (!hitCorner) return { cx: clampedX, cy, lifted: false };
 
-  // Try fitting strictly to the left or right of the corner while staying inside the gap
+  // Only slide along the side where the horizontal segment actually exists (never cross the corner into empty air)
   const leftMin = (gapLeft != null ? gapLeft + pad : -Infinity) + bw / 2;
   const leftMax = hitCorner.x - cPad - bw / 2;
   const rightMin = hitCorner.x + cPad + bw / 2;
   const rightMax = (gapRight != null ? gapRight - pad : Infinity) - bw / 2;
-  const canLeft = leftMax >= leftMin && isFinite(leftMax);
-  const canRight = rightMax >= rightMin && isFinite(rightMin);
+  const canLeft = hitCorner.horizDx < -0.5 && leftMax >= leftMin && isFinite(leftMax);
+  const canRight = hitCorner.horizDx > 0.5 && rightMax >= rightMin && isFinite(rightMin);
   if (canLeft || canRight) {
     const candL = canLeft ? Math.max(leftMin, Math.min(leftMax, clampedX)) : Infinity;
     const candR = canRight ? Math.max(rightMin, Math.min(rightMax, clampedX)) : Infinity;

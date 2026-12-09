@@ -95,7 +95,7 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 22;   // 22: wrap chip labels to actual corner-free straight-segment width so they stay centered on-line
+const RENDER_VERSION = 25;   // 25: keep corner slide strictly on the active horizontal leg (never cross into empty air)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1015,7 +1015,7 @@ function segBoxClip(ax, ay, bx, by, R) {
 // Computes both the full inter-frame gap [gapLeft, gapRight] AND the exact corner-free straight
 // segment [segLeft, segRight] so Chip labels wrap to the actual available straight-line width
 // instead of overflowing a bend corner or getting kicked off the line.
-function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
+function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius, otherLabelBoxes) {
   if (!pts || pts.length < 2) return null;
   if (!frameBoxes || !frameBoxes.length) {
     const pm = polyMid(pts);
@@ -1068,12 +1068,25 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
           segWidth = Math.max(0, segRight - segLeft);
           if (segWidth > 0) px = (segLeft + segRight) / 2;
         }
+        // Check if this candidate anchor collides with another connector's existing Chip label
+        let hitsOtherLabel = false;
+        if (otherLabelBoxes && otherLabelBoxes.length) {
+          for (let k = 0; k < otherLabelBoxes.length; k++) {
+            const Lbox = otherLabelBoxes[k];
+            if (!Lbox) continue;
+            if (px >= Lbox.x - 24 && px <= Lbox.x + Lbox.w + 24 && py >= Lbox.y - 16 && py <= Lbox.y + Lbox.h + 16) {
+              hitsOtherLabel = true;
+              break;
+            }
+          }
+        }
         visible.push({
           len,
           isHoriz,
           segLeft,
           segRight,
           segWidth,
+          hitsOtherLabel,
           dist: accLen + um * L,
           x: px,
           y: py,
@@ -1093,8 +1106,11 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
     return { x: pm.x, y: pm.y, dir: pm.dir, gapWidth: 0, gapLeft: null, gapRight: null, segWidth: 0, segLeft: null, segRight: null };
   }
   const horizVisible = visible.filter(g => g.isHoriz);
-  const pool = horizVisible.length ? horizVisible : visible;
+  let pool = horizVisible.length ? horizVisible : visible;
+  // Prefer a usable segment (>= 48px) that does NOT collide with another connector's label
   const metric = g => (g.isHoriz ? g.segWidth : g.len);
+  const clearPool = pool.filter(g => !g.hitsOtherLabel && metric(g) >= 48);
+  if (clearPool.length) pool = clearPool;
   let maxScore = 0;
   for (const g of pool) if (metric(g) > maxScore) maxScore = metric(g);
   // Among segments within 12px of the widest usable straight run, pick the one closest to start (left-to-right reading).
@@ -1175,21 +1191,23 @@ function placeChipAvoidingCorners(cx, cy, bw, bh, pts, gapLeft, gapRight, radius
     const inY = p.y > cy - bh / 2 - 4 && p.y < cy + bh / 2 + 4;
     if (inX && inY) {
       const prev = pts[i - 1], next = pts[i + 1];
-      // Determine which way the vertical leg turns away from this corner
-      const vertDy = Math.abs(next.x - p.x) < 0.5 ? (next.y - p.y) : (prev.y - p.y);
-      hitCorner = { x: p.x, y: p.y, vertDy };
+      // Determine which way the vertical leg turns away from this corner AND which side the horizontal leg lies on
+      const nextIsVert = Math.abs(next.x - p.x) < 0.5;
+      const vertDy = nextIsVert ? (next.y - p.y) : (prev.y - p.y);
+      const horizDx = nextIsVert ? (prev.x - p.x) : (next.x - p.x);
+      hitCorner = { x: p.x, y: p.y, vertDy, horizDx };
       break;
     }
   }
   if (!hitCorner) return { cx: clampedX, cy, lifted: false };
 
-  // Try fitting strictly to the left or right of the corner while staying inside the gap
+  // Only slide along the side where the horizontal segment actually exists (never cross the corner into empty air)
   const leftMin = (gapLeft != null ? gapLeft + pad : -Infinity) + bw / 2;
   const leftMax = hitCorner.x - cPad - bw / 2;
   const rightMin = hitCorner.x + cPad + bw / 2;
   const rightMax = (gapRight != null ? gapRight - pad : Infinity) - bw / 2;
-  const canLeft = leftMax >= leftMin && isFinite(leftMax);
-  const canRight = rightMax >= rightMin && isFinite(rightMin);
+  const canLeft = hitCorner.horizDx < -0.5 && leftMax >= leftMin && isFinite(leftMax);
+  const canRight = hitCorner.horizDx > 0.5 && rightMax >= rightMin && isFinite(rightMin);
   if (canLeft || canRight) {
     const candL = canLeft ? Math.max(leftMin, Math.min(leftMax, clampedX)) : Infinity;
     const candR = canRight ? Math.max(rightMin, Math.min(rightMax, clampedX)) : Infinity;
@@ -1501,9 +1519,12 @@ async function draw(v) {
   s._directFrames = frameObstacles;
   const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
-  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames
+  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames.
+  // Keep soft label obstacles separate: never treat them as screen walls, only prefer unoccupied runs.
+  const solidFrames = frameObstacles.filter(R => !R.cost).concat([EA, EB]);
+  const otherLabelBoxes = frameObstacles.filter(R => R.cost === LABEL_COST);
   const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
-    ? pickVisibleLabelPoint(g.verts, frameObstacles.concat([EA, EB]), s.radius)
+    ? pickVisibleLabelPoint(g.verts, solidFrames, s.radius, otherLabelBoxes)
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
@@ -1586,9 +1607,18 @@ async function draw(v) {
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
 
+  const prevVer = Number(d.ver) || 0;
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
   const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   const ptsChanged = !ptsEqual(prevPts, newPts);
+  // Migrate pre-v23 connectors that may have had labelT / labelPos polluted by frame-drag misdetection
+  if (prevVer > 0 && prevVer < 23 && !d.userMovedLabel) {
+    delete d.labelT;
+    if (d.style && d.style.labelPos && d.style.labelPos !== 'center') {
+      d.style = Object.assign({}, d.style, { labelPos: 'center' });
+      s.labelPos = 'center';
+    }
+  }
   d.sig = sigOf(A, B);
   d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
   d.ver = RENDER_VERSION;
@@ -1631,7 +1661,7 @@ async function draw(v) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
   // Single consolidated writeData happens at the end of placeLabel (zero duplicate JSON.stringify / IPC)
-  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor);
+  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor, ptsChanged);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -1688,7 +1718,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s, labelAnchor) {
+async function placeLabel(v, d, mid, dir, s, labelAnchor, ptsChanged) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
@@ -1713,10 +1743,11 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   // Rebuild when the label style changed (chip ↔ block) or the label predates styles.
   const want = s.labelStyle === 'block' ? 'block' : 'chip';
   const pts = d.pts && d.pts.length > 1 ? d.pts : null;
-  // A chip the user dragged: remember its new spot as a position along the line.
-  if (lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
+  // A chip the user dragged: only detect manual drag when the connector path itself did NOT move
+  // (prevents misclassifying frame-drag redraws or live text growth as a manual label drag).
+  if (!ptsChanged && lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
     const c0 = centerOf(lab);
-    if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 1) {
+    if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 3) {
       d.labelT = tOfPoint(pts, c0);
       // Which side of the line it was dropped on: left / center / right
       // (above / center / below on horizontal lines). It stays on that side from now on.
@@ -1726,7 +1757,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
       const half = (vert ? lab.width : lab.height) / 2;
       const side = Math.abs(offN) < Math.max(6, half * 0.5) ? 'center' : vert ? (offN < 0 ? 'left' : 'right') : (offN < 0 ? 'top' : 'bottom');
       d.style = Object.assign({}, d.style, { labelPos: side });
-      d.keepLabel = true;   // moved by hand → it's a real label now
+      d.keepLabel = true;       // moved by hand → it's a real label now
+      d.userMovedLabel = true;  // lock to user's manual position
       s.labelPos = side;
     }
   }
@@ -1818,7 +1850,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   let base = mid;
   if (want === 'block' && realign && pts) { const c1 = centerOf(lab); base = c1 ? pointAtT(pts, tOfPoint(pts, c1)) : mid; dir = base.dir || dir; }
   else if (want === 'block' && placeAt) base = placeAt;
-  else if (pts && d.labelT != null) { const q = pointAtT(pts, d.labelT); base = q; dir = q.dir; }
+  else if (pts && d.userMovedLabel && d.labelT != null) { const q = pointAtT(pts, d.labelT); base = q; dir = q.dir; }
   let cx = base.x, cy = base.y;
   const pos = want === 'block' && !realign ? 'center' : (s.labelPos || 'center');
   if (pos !== 'center') {
@@ -1830,9 +1862,9 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     else if (pos === 'bottom') cy += bh / 2 + gap;
   }
   // Keep auto-placed Chip labels strictly inside the inter-frame dark gap AND never straddling
-  // an elbow bend corner, while still honoring manual drags (d.keepLabel).
+  // an elbow bend corner, while still honoring manual drags (d.userMovedLabel).
   let liftedForCorner = false;
-  if (want === 'chip' && !d.keepLabel) {
+  if (want === 'chip' && !d.userMovedLabel) {
     const adj = placeChipAvoidingCorners(cx, cy, bw, bh, pts, labelGapLeft, labelGapRight, s.radius, pos, s.width);
     cx = adj.cx;
     cy = adj.cy;
@@ -1903,10 +1935,15 @@ function anchorLabelGrowth(lab) {
   const h0 = parseFloat(gpd(lab, 'h0'));
   if (!h0 || h < h0) spd(lab, 'h0', String(h));
   if (moved) {
-    // tell the connector this was us, not a drag
+    // Sync in-memory labelLast immediately (avoids async race with next draw), then persist
     try {
       const cid = gpd(lab, LABEL_KEY);
-      if (cid) figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = centerOf(lab); writeData(v, d); } });
+      if (cid) {
+        const nextCenter = centerOf(lab);
+        const cached = nodeDataCache.get(cid);
+        if (cached) cached.labelLast = nextCenter;
+        figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = nextCenter; writeData(v, d); } });
+      }
     } catch (e) { /* ignore */ }
     if (tipLabel && tipLabel.id === lab.id) positionTip();
   }
@@ -3741,7 +3778,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '14';
+const ENGINE_VERSION = '17';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
