@@ -16,7 +16,7 @@
 ## Core Product Invariants (Must Hold Across Every Story)
 
 1. **Continuity**: Split-Z connectors (`startOverlay` + `main` + `endOverlay`) join at `0px` seam error (`≤ 0.5px`) and keep every elbow segment strictly orthogonal.
-2. **Traceability**: Cross-screen connectors place vertical bends in visible inter-frame gaps (never hidden behind an intermediate frame) so entry and exit heights remain collinear.
+2. **Traceability**: When a connector is routed or edited, cross-screen vertical bends stay in visible inter-frame gaps so entry and exit heights remain collinear. Moving an unrelated screen over a connector does not trigger a reroute.
 3. **Legibility**: Labels wrap to available corner-free straight space inside inter-frame gaps without invading frames or covering bend corners; CAD crossing breaks (`4px` each side) appear only at true perpendicular crossings.
 4. **Responsiveness**: Direct edits on canvas (dragging frames, editing connectors, toggling Action Bar menus, renaming screens) feel immediate, deterministic, and free of echo loops or flicker.
 

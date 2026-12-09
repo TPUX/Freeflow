@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 38;   // 38: renderedVerts snapshot echo check (zero 250ms drop) & CAD-split sub-segment drag support
+const RENDER_VERSION = 39;   // 39: visible edit channels and normalized manual offsets
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -216,7 +216,7 @@ let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (ligh
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
 let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
-const lastSelfDraw = new Map(); // nodeId → timestamp of our own last geometry write (suppresses async nodechange echo)
+const overlayProjections = new Map(); // overlay ID → last projected geometry
 const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
 const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'size', 'relativeTransform', 'rotation', 'vectorNetwork']);
 const restyledPages = new Set();
@@ -452,15 +452,22 @@ function parentOffset(p) {
 // ============================================================================
 // Deep Module: ConnectorRepository (Single Seam for node registries, echo guard & cleanup)
 // ============================================================================
-// Keeps connectorIds / overlayIds / overlayToConn / leaderIds / connChildren / lastSelfDraw
-// strictly synchronized so callers never drift or duplicate cleanup logic.
+function overlayProjection(node) {
+  const network = node.vectorNetwork;
+  return JSON.stringify([
+    node.parent.id, node.x, node.y, node.rotation, node.visible,
+    network.vertices.map(p => [p.x, p.y]),
+    (network.segments || []).map(s => [s.start, s.end, s.tangentStart, s.tangentEnd])
+  ]);
+}
+
 const ConnectorRepository = {
-  markSelfWrite(id) {
-    if (id) lastSelfDraw.set(id, Date.now());
+  recordOverlayProjection(node) {
+    overlayProjections.set(node.id, overlayProjection(node));
   },
-  isSelfWrite(id, windowMs) {
-    if (!id) return false;
-    return Date.now() - (lastSelfDraw.get(id) || 0) < (windowMs != null ? windowMs : 250);
+  matchesOverlayProjection(node) {
+    const last = overlayProjections.get(node.id);
+    return last !== undefined && last === overlayProjection(node);
   },
   registerOverlay(overlayId, connectorId) {
     if (!overlayId) return;
@@ -469,7 +476,7 @@ const ConnectorRepository = {
   },
   unregisterOverlay(overlayId) {
     if (!overlayId) return;
-    this.markSelfWrite(overlayId);
+    overlayProjections.delete(overlayId);
     overlayIds.delete(overlayId);
     overlayToConn.delete(overlayId);
   },
@@ -481,7 +488,6 @@ const ConnectorRepository = {
   },
   unregisterLeader(leaderId) {
     if (!leaderId) return;
-    this.markSelfWrite(leaderId);
     leaderIds.delete(leaderId);
   },
   syncChildren(connectorId, d) {
@@ -514,7 +520,6 @@ const ConnectorRepository = {
     orphanIds.delete(connectorId);
     linePts.delete(connectorId);
     if (batchData) batchData.delete(connectorId);
-    this.markSelfWrite(connectorId);
     if (!ch) return;
     if (ch.labelId) {
       const lid = ch.labelId;
@@ -1039,11 +1044,11 @@ function route(A, B, s, EA, EB, frames, others) {
     const fr = frames.concat([EA, EB]);
     const smart = gridRoute(p0, p3, da, db, A, B, fr, others) || (others && others.length ? gridRoute(p0, p3, da, db, A, B, fr, null) : null);
     if (smart) {
-      const adjusted = s._bendOffset ? applyBendOffset(smart, s._bendOffset, sides, EA, EB) : smart;
+      const { verts: adjusted, bendOffset } = applyBendOffset(smart, s._bendOffset, sides, EA, EB, frames);
       const segs = [];
       for (let i = 0; i < adjusted.length - 1; i++) segs.push({ start: i, end: i + 1 });
       const pm = polyMid(adjusted);
-      return { verts: adjusted, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+      return { verts: adjusted, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides, bendOffset };
     }
   }
   // fallback — direct elbow: route between escape points, keeping vertical bends in visible
@@ -1056,12 +1061,13 @@ function route(A, B, s, EA, EB, frames, others) {
   else if (hA) pts = routeHV(q0, q3, da, db);
   else pts = routeHV(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db)).map(swapXY);
   pts = simplify([p0].concat(pts, [p3]));
-  if (s._bendOffset) pts = applyBendOffset(pts, s._bendOffset, sides, EA, EB);
+  const { verts, bendOffset } = applyBendOffset(pts, s._bendOffset, sides, EA, EB, s._directFrames);
+  pts = verts;
 
   const segs = [];
   for (let i = 0; i < pts.length - 1; i++) segs.push({ start: i, end: i + 1 });
   const pm = polyMid(pts);
-  return { verts: pts, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+  return { verts: pts, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides, bendOffset };
 }
 
 function polyMid(pts) {
@@ -1535,13 +1541,23 @@ function findInteriorChannels(pts) {
   return { horiz: bestH, vert: bestV };
 }
 
-// Pure helper: apply a user-adjusted channel offset { dx, dy } to an elbow polyline while keeping
-// p0 / p3 strictly anchored and ensuring the first/last stub never folds backward into EA / EB.
-function applyBendOffset(pts, bendOffset, sides, EA, EB) {
-  if (!pts || pts.length < 4 || !bendOffset) return pts;
-  const dx = Number(bendOffset.dx) || 0;
-  const dy = Number(bendOffset.dy) || 0;
-  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return pts;
+function nearestVisibleStemX(x, lo, hi, stem, frames) {
+  const blockers = frames.filter(f => !f.cost && f.y < stem.y2 && f.y + f.h > stem.y1)
+    .map(f => [f.x - 4, f.x + f.w + 4]);
+  const candidates = [x, ...blockers.flat()];
+  let best = null;
+  for (const candidate of candidates) {
+    if (candidate < lo || candidate > hi || blockers.some(([a, b]) => candidate > a && candidate < b)) continue;
+    if (best === null || Math.abs(candidate - x) < Math.abs(best - x)) best = candidate;
+  }
+  return best ?? stem.x;
+}
+
+// Shift the editable channels while preserving anchor approaches and keeping the vertical leg visible.
+function applyBendOffset(pts, bendOffset, sides, EA, EB, frames = []) {
+  if (!pts || pts.length < 4 || (!bendOffset && !frames.length)) return { verts: pts, bendOffset: null };
+  const dx = Number(bendOffset && bendOffset.dx) || 0;
+  const dy = Number(bendOffset && bendOffset.dy) || 0;
 
   const out = pts.map(p => ({ x: p.x, y: p.y }));
   const { horiz, vert } = findInteriorChannels(out);
@@ -1576,31 +1592,57 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
     }
   }
 
-  if (vert && Math.abs(dx) >= 0.5) {
-    // Never shift a vertical leg if either endpoint is pinned vertically to p0 or p3
-    const pinnedStart = vert.i === 1 && da && da.y !== 0;
-    const pinnedEnd = vert.i + 1 === out.length - 2 && db && db.y !== 0;
+  let appliedDx = 0;
+  if (vert) {
+    const startsChannel = vert.i === 1;
+    const endsChannel = vert.i + 1 === out.length - 2;
+    const pinnedStart = startsChannel && da && da.y !== 0;
+    const pinnedEnd = endsChannel && db && db.y !== 0;
     if (!pinnedStart && !pinnedEnd) {
-      let nextX = vert.x + dx;
-      if (vert.i === 1 && da && da.x !== 0) {
-        nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
-      }
-      if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
-        nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
-      }
+      let lo = -Infinity, hi = Infinity;
       const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
-      if (Math.abs(prevX - vert.x) > 1) {
-        nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
+      if (startsChannel && da) {
+        if (da.x > 0) lo = eA.x + MIN_STUB;
+        else hi = eA.x - MIN_STUB;
       }
-      if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
-        nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
+      if (endsChannel && db) {
+        if (db.x > 0) lo = Math.max(lo, eB.x + MIN_STUB);
+        else hi = Math.min(hi, eB.x - MIN_STUB);
       }
-      out[vert.i].x = nextX;
-      out[vert.i + 1].x = nextX;
+      if (vert.x > prevX + 1) lo = Math.max(lo, prevX + 16);
+      if (vert.x < prevX - 1) hi = Math.min(hi, prevX - 16);
+      if (!endsChannel && vert.x > afterX + 1) lo = Math.max(lo, afterX + 16);
+      if (!endsChannel && vert.x < afterX - 1) hi = Math.min(hi, afterX - 16);
+
+      if (lo <= hi) {
+        const canMove = out.length <= 5 && frames.length > 0;
+        const stem = {
+          x: vert.x,
+          y1: Math.min(out[vert.i].y, out[vert.i + 1].y),
+          y2: Math.max(out[vert.i].y, out[vert.i + 1].y)
+        };
+        const baseX = canMove
+          ? nearestVisibleStemX(vert.x, Math.min(lo, vert.x), Math.max(hi, vert.x), stem, frames)
+          : vert.x;
+        let nextX = baseX;
+        if (Math.abs(dx) >= 0.5) {
+          const requestedX = Math.max(lo, Math.min(hi, baseX + dx));
+          nextX = canMove ? nearestVisibleStemX(requestedX, lo, hi, { ...stem, x: baseX }, frames) : requestedX;
+        }
+        out[vert.i].x = nextX;
+        out[vert.i + 1].x = nextX;
+        appliedDx = nextX - baseX;
+      }
     }
   }
 
-  return simplify(out);
+  return {
+    verts: simplify(out),
+    bendOffset: {
+      dx: appliedDx,
+      dy: horiz ? out[horiz.i].y - horiz.y : 0
+    }
+  };
 }
 
 // Pure helper: extract the designer's intended channel offset { dx, dy } after a manual resize,
@@ -1886,6 +1928,8 @@ const ConnectorGeometry = {
       labelDir,
       mid: g.mid,
       midDir: g.midDir,
+      bendOffset: g.bendOffset || null,
+      endOffset: !fellBack && endOffset ? s._o3 - (Number(slotBOff) || 0) : 0,
       fellBack
     };
   },
@@ -1893,7 +1937,7 @@ const ConnectorGeometry = {
   interpretManualEdit(prevData, liveEdit) {
     const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset } = prevData || {};
     const { curBox, curVerts, curSegs } = liveEdit || {};
-    if (!Array.isArray(mainPts) || mainPts.length < 3 || !Array.isArray(mainBox) || !curBox) {
+    if (!Array.isArray(mainPts) || mainPts.length < 2 || !Array.isArray(mainBox) || !curBox) {
       return { kind: 'snap-back' };
     }
     const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };
@@ -1912,7 +1956,7 @@ const ConnectorGeometry = {
     if (mainPts.length === 3) {
       const nextEnd = extractLShapeEndOffset(curVerts, mainPts, sb, endOffset, curBox, expBox);
       if (nextEnd !== null) return { kind: 'end', endOffset: nextEnd };
-    } else {
+    } else if (mainPts.length > 3) {
       const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts, refVerts);
       if (nextBend) return { kind: 'bend', bendOffset: nextBend };
     }
@@ -2075,7 +2119,6 @@ async function projectPlanToVector(v, plan, s, w) {
     }
   }
   const off = parentOffset(par);
-  ConnectorRepository.markSelfWrite(v.id);
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
@@ -2113,7 +2156,6 @@ async function projectPlanToVector(v, plan, s, w) {
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
-  ConnectorRepository.markSelfWrite(v.id);
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
@@ -2155,7 +2197,10 @@ async function draw(v) {
     slotBOff: slotB.off,
     labelCost: LABEL_COST
   });
-  if (plan.fellBack) { delete d.bendOffset; delete d.endOffset; }
+  if (plan.bendOffset && (plan.bendOffset.dx || plan.bendOffset.dy)) d.bendOffset = plan.bendOffset;
+  else delete d.bendOffset;
+  if (plan.endOffset) d.endOffset = plan.endOffset;
+  else delete d.endOffset;
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
@@ -2258,7 +2303,6 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
-  ConnectorRepository.markSelfWrite(ov.id);
   setNum(ov, 'x', minX - off.x);
   setNum(ov, 'y', minY - off.y);
 
@@ -2275,11 +2319,12 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
   }
-  ConnectorRepository.markSelfWrite(ov.id);
   if (ov.fills.length) ov.fills = [];
   setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(ov, 'strokeWeight', w);
   setDash(ov, s.dashed ? DASH.slice() : []);
+  if (ov.visible !== v.visible) ov.visible = v.visible;
+  ConnectorRepository.recordOverlayProjection(ov);
 }
 
 // Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):
@@ -3943,7 +3988,10 @@ async function setConnectorHidden(v, d, hidden) {
   if (alive(lab)) lab.visible = !hidden;
   for (const k of ['startOverlayId', 'endOverlayId']) {
     const ov = d[k] ? await figma.getNodeByIdAsync(d[k]) : null;
-    if (alive(ov)) ov.visible = !hidden;
+    if (alive(ov)) {
+      ov.visible = !hidden;
+      ConnectorRepository.recordOverlayProjection(ov);
+    }
   }
 }
 // An end of line `v` is gone: reattach it, or wait hidden for a replacement, then give up.
@@ -4488,7 +4536,6 @@ function onNodeChange(e) {
     // compares against d.renderedVerts (exact committed geometry) to ignore our own echoes cleanly.
     if (connectorIds.has(c.id)) {
       if (c.type === 'DELETE') {
-        if (ConnectorRepository.isSelfWrite(c.id)) continue;
         ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
@@ -4507,7 +4554,6 @@ function onNodeChange(e) {
     }
     // Detect accidental move/resize/delete of front-layer inner end overlays → self-heal immediately
     if (overlayIds.has(c.id)) {
-      if (ConnectorRepository.isSelfWrite(c.id)) continue;
       const ownerId = ConnectorRepository.ownerOfOverlay(c.id);
       if (c.type === 'DELETE') {
         ConnectorRepository.unregisterOverlay(c.id);
@@ -4518,7 +4564,8 @@ function onNodeChange(e) {
           p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
           p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
         );
-        if (!nonGeomOnly && ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
+        if (!nonGeomOnly && alive(c.node) && !ConnectorRepository.matchesOverlayProjection(c.node) &&
+            ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
       }
       continue;
     }

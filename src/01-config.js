@@ -128,6 +128,6 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 38;   // 38: renderedVerts snapshot echo check (zero 250ms drop) & CAD-split sub-segment drag support
+const RENDER_VERSION = 39;   // 39: visible edit channels and normalized manual offsets
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

@@ -459,7 +459,7 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   assert.deepEqual({ dx: off.dx, dy: off.dy }, { dx: 0, dy: 78 });
 
   // Applying offset keeps startOverlay and main seamlessly joined at y=-1213 (0px gap) while bottom sits at y=-1119
-  const shifted = applyBendOffset(basePts, off, ['bottom', 'left'], EA, EB);
+  const { verts: shifted } = applyBendOffset(basePts, off, ['bottom', 'left'], EA, EB);
   const shiftedSplit = splitTunnelSegments(shifted, ['bottom', 'left'], EA, EB, 'elbow');
   assert.equal(shiftedSplit.startSeg[1].y, -1213);
   assert.equal(shiftedSplit.main[0].y, -1213);
@@ -475,7 +475,7 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   assert.equal(moveOff, null);
 
   // 3. Clamping prevents folding upward into Start frame (must stay >= EA.bottom + 4 = -1209)
-  const clamped = applyBendOffset(basePts, { dx: 0, dy: -200 }, ['bottom', 'left'], EA, EB);
+  const { verts: clamped } = applyBendOffset(basePts, { dx: 0, dy: -200 }, ['bottom', 'left'], EA, EB);
   assert.equal(clamped[1].y, -1209);
 
   // 4. Dragging a single corner vertex (bottom-right corner moved by (-50, +80), making both legs diagonal)
@@ -491,7 +491,7 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   assert.deepEqual({ dx: cornerOff.dx, dy: cornerOff.dy }, { dx: -50, dy: 80 });
 
   // 5. Monotonicity clamp prevents extreme negative dx (-948) from collapsing the 5-point elbow into a 3-point backward L
-  const clampedX = applyBendOffset(basePts, { dx: -948, dy: 366 }, ['bottom', 'left'], EA, EB);
+  const { verts: clampedX } = applyBendOffset(basePts, { dx: -948, dy: 366 }, ['bottom', 'left'], EA, EB);
   assert.equal(clampedX.length, 5);
   assert.equal(clampedX[2].x, 1271); // >= p0.x (1255) + 16
 
@@ -661,9 +661,15 @@ test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup
   ConnectorRepository.syncChildren('c-1', { labelId: 'lab-1', leaderId: 'ld-1', startOverlayId: 'ov-s', endOverlayId: 'ov-e' });
 
   assert.equal(ConnectorRepository.ownerOfOverlay('ov-s'), 'c-1');
-  assert.equal(ConnectorRepository.isSelfWrite('c-1'), false);
-  ConnectorRepository.markSelfWrite('c-1');
-  assert.equal(ConnectorRepository.isSelfWrite('c-1'), true);
+  const overlay = {
+    id: 'ov-s', parent: { id: 'page' }, visible: true,
+    x: 10, y: 20, rotation: 0,
+    vectorNetwork: { vertices: [{ x: 0, y: 0 }, { x: 100, y: 0 }] }
+  };
+  ConnectorRepository.recordOverlayProjection(overlay);
+  assert.equal(ConnectorRepository.matchesOverlayProjection(overlay), true);
+  const movedOverlay = { ...overlay, y: 35 };
+  assert.equal(ConnectorRepository.matchesOverlayProjection(movedOverlay), false);
 
   // Box drift detection
   assert.equal(ConnectorRepository.hasBoxDrifted({ id: 'c-1', removed: false, x: 100, y: 200, width: 300, height: 500, parent: { type: 'PAGE' } }, { mainBox: [100, 200, 300, 824] }), true);
@@ -677,6 +683,57 @@ test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup
   assert.equal(ConnectorRepository.ownerOfOverlay('ov-s'), null);
   assert.equal(leaderIds.has('ld-1'), false);
   assert.deepEqual(removed.sort(), ['lab-1', 'ld-1', 'ov-e', 'ov-s']);
+});
+
+test('ConnectorGeometry Seam: a two-point render echo leaves the vector untouched', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const verts = [{ x: 335, y: 413 }, { x: 655, y: 413 }];
+  const data = { mainPts: verts, renderedVerts: verts, mainBox: [335, 413, 320, 0] };
+  const live = { curBox: { x: 335, y: 413, w: 320, h: 0 }, curVerts: verts };
+  assert.equal(ConnectorGeometry.interpretManualEdit(data, live).kind, 'none');
+  assert.equal(ConnectorGeometry.interpretManualEdit(data, {
+    ...live, curBox: { ...live.curBox, x: 345 }, curVerts: verts.map(p => ({ ...p, x: p.x + 10 }))
+  }).kind, 'snap-back');
+});
+
+test('ConnectorGeometry Seam: a cross-screen channel stays visible and reports its applied offset', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const spec = {
+    A: { x: 36, y: 90, w: 70, h: 36 },
+    B: { x: 848, y: 460, w: 70, h: 36 },
+    EA: { x: 0, y: 0, w: 200, h: 200 },
+    EB: { x: 800, y: 300, w: 200, h: 220 },
+    frameObstacles: [{ x: 365, y: 195, w: 200, h: 100 }],
+    style: { path: 'elbow', startSide: 'right', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' }
+  };
+  const auto = ConnectorGeometry.computeLayout(spec);
+  const baseX = auto.mainVerts[1].x;
+  const blocked = ConnectorGeometry.computeLayout({ ...spec, bendOffset: { dx: 431.5 - baseX, dy: 0 } });
+  assert.ok(blocked.mainVerts[1].x < 365 || blocked.mainVerts[1].x > 565);
+  const limited = ConnectorGeometry.computeLayout({ ...spec, bendOffset: { dx: 186.5 - baseX, dy: 0 } });
+  assert.deepEqual({ ...limited.bendOffset }, { dx: limited.mainVerts[1].x - baseX, dy: 0 });
+  const moved = ConnectorGeometry.computeLayout({ ...spec, bendOffset: { dx: limited.bendOffset.dx + 10, dy: 0 } });
+  assert.equal(moved.mainVerts[1].x, limited.mainVerts[1].x + 10);
+  assert.deepEqual(moved.startSeg[1], moved.mainVerts[0]);
+  assert.deepEqual(moved.endSeg[0], moved.mainVerts.at(-1));
+});
+
+test('ConnectorGeometry Seam: a five-point detour routes its vertical leg outside an intermediate screen', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const A = { x: 670, y: 120, w: 115, h: 90 };
+  const B = { x: 400, y: 620, w: 120, h: 90 };
+  const spec = {
+    A, B, EA: A, EB: B,
+    frameObstacles: [{ x: 365, y: 195, w: 200, h: 100 }],
+    style: { path: 'elbow', startSide: 'top', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' }
+  };
+  const auto = ConnectorGeometry.computeLayout(spec);
+  assert.equal(auto.mainVerts.length, 5);
+  assert.ok(auto.mainVerts[2].x < 365);
+  assert.equal(auto.mainVerts[2].x, auto.mainVerts[3].x);
+  const edited = ConnectorGeometry.computeLayout({ ...spec, bendOffset: { dx: 22, dy: -30 } });
+  assert.ok(edited.mainVerts[2].x < 365);
+  assert.equal(edited.mainVerts[2].y, auto.mainVerts[2].y - 30);
 });
 
 test('CanvasRenderer Seam: dragging a callout into another frame preserves its canvas position on the owner layer', () => {

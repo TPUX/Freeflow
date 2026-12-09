@@ -53,7 +53,10 @@ async function setConnectorHidden(v, d, hidden) {
   if (alive(lab)) lab.visible = !hidden;
   for (const k of ['startOverlayId', 'endOverlayId']) {
     const ov = d[k] ? await figma.getNodeByIdAsync(d[k]) : null;
-    if (alive(ov)) ov.visible = !hidden;
+    if (alive(ov)) {
+      ov.visible = !hidden;
+      ConnectorRepository.recordOverlayProjection(ov);
+    }
   }
 }
 // An end of line `v` is gone: reattach it, or wait hidden for a replacement, then give up.
@@ -598,7 +601,6 @@ function onNodeChange(e) {
     // compares against d.renderedVerts (exact committed geometry) to ignore our own echoes cleanly.
     if (connectorIds.has(c.id)) {
       if (c.type === 'DELETE') {
-        if (ConnectorRepository.isSelfWrite(c.id)) continue;
         ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
@@ -617,7 +619,6 @@ function onNodeChange(e) {
     }
     // Detect accidental move/resize/delete of front-layer inner end overlays → self-heal immediately
     if (overlayIds.has(c.id)) {
-      if (ConnectorRepository.isSelfWrite(c.id)) continue;
       const ownerId = ConnectorRepository.ownerOfOverlay(c.id);
       if (c.type === 'DELETE') {
         ConnectorRepository.unregisterOverlay(c.id);
@@ -628,7 +629,8 @@ function onNodeChange(e) {
           p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
           p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
         );
-        if (!nonGeomOnly && ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
+        if (!nonGeomOnly && alive(c.node) && !ConnectorRepository.matchesOverlayProjection(c.node) &&
+            ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
       }
       continue;
     }

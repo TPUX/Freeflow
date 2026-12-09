@@ -148,7 +148,6 @@ async function projectPlanToVector(v, plan, s, w) {
     }
   }
   const off = parentOffset(par);
-  ConnectorRepository.markSelfWrite(v.id);
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
@@ -186,7 +185,6 @@ async function projectPlanToVector(v, plan, s, w) {
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
-  ConnectorRepository.markSelfWrite(v.id);
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
@@ -228,7 +226,10 @@ async function draw(v) {
     slotBOff: slotB.off,
     labelCost: LABEL_COST
   });
-  if (plan.fellBack) { delete d.bendOffset; delete d.endOffset; }
+  if (plan.bendOffset && (plan.bendOffset.dx || plan.bendOffset.dy)) d.bendOffset = plan.bendOffset;
+  else delete d.bendOffset;
+  if (plan.endOffset) d.endOffset = plan.endOffset;
+  else delete d.endOffset;
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
@@ -331,7 +332,6 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
-  ConnectorRepository.markSelfWrite(ov.id);
   setNum(ov, 'x', minX - off.x);
   setNum(ov, 'y', minY - off.y);
 
@@ -348,11 +348,12 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
   }
-  ConnectorRepository.markSelfWrite(ov.id);
   if (ov.fills.length) ov.fills = [];
   setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(ov, 'strokeWeight', w);
   setDash(ov, s.dashed ? DASH.slice() : []);
+  if (ov.visible !== v.visible) ov.visible = v.visible;
+  ConnectorRepository.recordOverlayProjection(ov);
 }
 
 // Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):

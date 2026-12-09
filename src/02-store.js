@@ -78,7 +78,7 @@ let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (ligh
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
 let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
-const lastSelfDraw = new Map(); // nodeId → timestamp of our own last geometry write (suppresses async nodechange echo)
+const overlayProjections = new Map(); // overlay ID → last projected geometry
 const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
 const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'size', 'relativeTransform', 'rotation', 'vectorNetwork']);
 const restyledPages = new Set();
@@ -314,15 +314,22 @@ function parentOffset(p) {
 // ============================================================================
 // Deep Module: ConnectorRepository (Single Seam for node registries, echo guard & cleanup)
 // ============================================================================
-// Keeps connectorIds / overlayIds / overlayToConn / leaderIds / connChildren / lastSelfDraw
-// strictly synchronized so callers never drift or duplicate cleanup logic.
+function overlayProjection(node) {
+  const network = node.vectorNetwork;
+  return JSON.stringify([
+    node.parent.id, node.x, node.y, node.rotation, node.visible,
+    network.vertices.map(p => [p.x, p.y]),
+    (network.segments || []).map(s => [s.start, s.end, s.tangentStart, s.tangentEnd])
+  ]);
+}
+
 const ConnectorRepository = {
-  markSelfWrite(id) {
-    if (id) lastSelfDraw.set(id, Date.now());
+  recordOverlayProjection(node) {
+    overlayProjections.set(node.id, overlayProjection(node));
   },
-  isSelfWrite(id, windowMs) {
-    if (!id) return false;
-    return Date.now() - (lastSelfDraw.get(id) || 0) < (windowMs != null ? windowMs : 250);
+  matchesOverlayProjection(node) {
+    const last = overlayProjections.get(node.id);
+    return last !== undefined && last === overlayProjection(node);
   },
   registerOverlay(overlayId, connectorId) {
     if (!overlayId) return;
@@ -331,7 +338,7 @@ const ConnectorRepository = {
   },
   unregisterOverlay(overlayId) {
     if (!overlayId) return;
-    this.markSelfWrite(overlayId);
+    overlayProjections.delete(overlayId);
     overlayIds.delete(overlayId);
     overlayToConn.delete(overlayId);
   },
@@ -343,7 +350,6 @@ const ConnectorRepository = {
   },
   unregisterLeader(leaderId) {
     if (!leaderId) return;
-    this.markSelfWrite(leaderId);
     leaderIds.delete(leaderId);
   },
   syncChildren(connectorId, d) {
@@ -376,7 +382,6 @@ const ConnectorRepository = {
     orphanIds.delete(connectorId);
     linePts.delete(connectorId);
     if (batchData) batchData.delete(connectorId);
-    this.markSelfWrite(connectorId);
     if (!ch) return;
     if (ch.labelId) {
       const lid = ch.labelId;
