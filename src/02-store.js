@@ -72,7 +72,9 @@ let byEnd = new Map();        // end object id → connector ids (direct ends on
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
 let indexBuilt = false, indexDirty = true;
 let pendingIds = new Set();   // connectors to re-check on the next refresh
-let pendingManualEditIds = new Set(); // connectors manually resized / vector-edited by user
+const pendingManualEdits = new Map();
+// Figma batches canvas changes and does not expose a mouse-up event to the plugin.
+const MANUAL_EDIT_SETTLE_MS = 850;
 let pendingHealIds = new Set();       // connectors whose overlay was moved/deleted and needs instant self-heal
 let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (lightweight name-only sync, no redraw)
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
@@ -332,7 +334,43 @@ function overlayProjection(node) {
   ]);
 }
 
+function manualEditSnapshot(node) {
+  return JSON.stringify([node.absoluteTransform, node.width, node.height, node.vectorNetwork]);
+}
+
 const ConnectorRepository = {
+  noteManualEdit(node, now = Date.now()) {
+    const snapshot = manualEditSnapshot(node);
+    if (pendingManualEdits.get(node.id)?.snapshot === snapshot) return;
+    pendingManualEdits.set(node.id, { node, snapshot, readyAt: now + MANUAL_EDIT_SETTLE_MS });
+  },
+  isManualEditPending(id) {
+    return pendingManualEdits.has(id);
+  },
+  takeSettledManualEdits(now = Date.now()) {
+    const ids = [];
+    for (const [id, edit] of pendingManualEdits) {
+      if (!alive(edit.node)) { pendingManualEdits.delete(id); continue; }
+      if (now < edit.readyAt) continue;
+      const snapshot = manualEditSnapshot(edit.node);
+      if (snapshot !== edit.snapshot) {
+        edit.snapshot = snapshot;
+        edit.readyAt = now + MANUAL_EDIT_SETTLE_MS;
+        continue;
+      }
+      pendingManualEdits.delete(id);
+      ids.push(id);
+    }
+    return ids;
+  },
+  nextManualEditDelay(now = Date.now()) {
+    let next = Infinity;
+    for (const { readyAt } of pendingManualEdits.values()) next = Math.min(next, readyAt - now);
+    return Math.max(0, next);
+  },
+  clearPendingManualEdits() {
+    pendingManualEdits.clear();
+  },
   recordOverlayProjection(node) {
     overlayProjections.set(node.id, overlayProjection(node));
   },
@@ -402,6 +440,7 @@ const ConnectorRepository = {
     } : null);
     connChildren.delete(connectorId);
     connectorIds.delete(connectorId);
+    pendingManualEdits.delete(connectorId);
     orphanIds.delete(connectorId);
     deletedEndpointConnectors.delete(connectorId);
     linePts.delete(connectorId);
