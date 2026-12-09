@@ -169,8 +169,18 @@ async function ensureFontLoaded(font) {
 function setName(n, name) {
   if (alive(n) && n.name !== name) n.name = name;
 }
+function endpointLabel(n) {
+  if (!alive(n)) return '';
+  if (typeof topOf === 'function') {
+    const top = topOf(n);
+    if (top && top.id !== n.id && top.name) return top.name + '/' + n.name;
+  }
+  return n.name || '';
+}
 function formatConnectorName(fromName, toName) {
-  return '→ ' + (fromName || 'Start') + ' → ' + (toName || 'End');
+  const a = (fromName && typeof fromName === 'object') ? endpointLabel(fromName) : (fromName || 'Start');
+  const b = (toName && typeof toName === 'object') ? endpointLabel(toName) : (toName || 'End');
+  return '→ ' + (a || 'Start') + ' → ' + (b || 'End');
 }
 function formatLabelLayerName(kind, text) {
   const prefix = kind === 'block' ? 'Condition' : kind === 'diamond' ? 'Branch' : 'Label';

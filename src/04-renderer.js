@@ -248,7 +248,7 @@ async function draw(v) {
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
 
-  setName(v, formatConnectorName(a.name, b.name));
+  setName(v, formatConnectorName(a, b));
   // Sync front-layer inner end segments (overlay stubs)
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);

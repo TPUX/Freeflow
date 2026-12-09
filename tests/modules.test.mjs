@@ -390,6 +390,12 @@ test('Config & Naming: built-in presets order and layer naming formatters', () =
     assert.equal(p.endCap, 'ARROW_EQUILATERAL');
   }
   assert.equal(formatConnectorName('Login Btn', 'Home Screen'), '→ Login Btn → Home Screen');
+  // Nested endpoint includes its top-level frame name so renaming the screen updates the connector name
+  const screen1 = { id: 'f1', name: '1', parent: { type: 'PAGE' } };
+  const rect1 = { id: 'r1', name: 'CTA', parent: screen1 };
+  const screen2 = { id: 'f2', name: '2', parent: { type: 'PAGE' } };
+  ctx.topOf = n => { let p = n; while (p.parent && p.parent.type !== 'PAGE' && p.parent.type !== 'SECTION') p = p.parent; return p; };
+  assert.equal(formatConnectorName(rect1, screen2), '→ 1/CTA → 2');
   assert.equal(formatLabelLayerName('chip', '叫我昂'), 'Label · 叫我昂');
   assert.equal(formatLabelLayerName('block', '用户未绑定手机时进入引导流程页面并提示'), 'Condition · 用户未绑定手机时进入引导流程页面…');
   assert.equal(formatLabelLayerName('diamond', 'Label'), 'Branch');

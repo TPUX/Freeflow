@@ -65,7 +65,7 @@ async function handleMissing(v, d, a, b) {
   if (na && nb && na.id !== nb.id) {
     d.from = na.id; d.to = nb.id;
     delete d.orphanSince; orphanIds.delete(v.id);
-    v.name = formatConnectorName(na.name, nb.name);
+    v.name = formatConnectorName(na, nb);
     writeData(v, d);
     await setConnectorHidden(v, d, false);
     await draw(v);
@@ -126,7 +126,7 @@ async function connect(a, b) {
     return existing;
   }
   const v = figma.createVector();
-  v.name = formatConnectorName(a.name, b.name);
+  v.name = formatConnectorName(a, b);
   const par = chooseParent(a, b);
   if (settings.layerOrder === 'behind') {
     try { par.insertChild(0, v); } catch (e) { par.appendChild(v); }
@@ -208,7 +208,7 @@ async function retargetTo(target) {
     delete d.fb;
     if (isDiamond(target)) d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', endSide: 'left', endCap: 'NONE' });   // into the diamond's left point
     if (alive(from)) {
-      c.name = formatConnectorName(from.name, target.name);
+      c.name = formatConnectorName(from, target);
       const par = chooseParent(from, target);
       if (c.parent !== par) par.appendChild(c);
     }
@@ -288,7 +288,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
-    if (alive(a) && alive(b)) c.name = formatConnectorName(a.name, b.name);
+    if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
     await draw(c);
   }
@@ -475,7 +475,7 @@ function scheduleRename() {
       for (const { v, d } of rows) {
         const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
         if (!alive(a) || !alive(b)) continue;
-        const nextName = formatConnectorName(a.name, b.name);
+        const nextName = formatConnectorName(a, b);
         setName(v, nextName);
         if (d.startOverlayId) setName(await getNodeCached(d.startOverlayId), nextName + ' (start)');
         if (d.endOverlayId) setName(await getNodeCached(d.endOverlayId), nextName + ' (end)');
@@ -514,10 +514,10 @@ function onNodeChange(e) {
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
       if (props.indexOf('name') !== -1) {
-        // O(1) lookup: only react when a direct connector endpoint itself was renamed
-        const direct = byEnd.get(c.id);
-        if (direct && direct.size) {
-          direct.forEach(id => pendingRenameIds.add(id));
+        // O(1) lookup: react when either a direct endpoint OR its enclosing frame/screen was renamed
+        const affected = endIndex.get(c.id);
+        if (affected && affected.size) {
+          affected.forEach(id => pendingRenameIds.add(id));
           scheduleRename();
         }
       }

@@ -270,8 +270,18 @@ async function ensureFontLoaded(font) {
 function setName(n, name) {
   if (alive(n) && n.name !== name) n.name = name;
 }
+function endpointLabel(n) {
+  if (!alive(n)) return '';
+  if (typeof topOf === 'function') {
+    const top = topOf(n);
+    if (top && top.id !== n.id && top.name) return top.name + '/' + n.name;
+  }
+  return n.name || '';
+}
 function formatConnectorName(fromName, toName) {
-  return '→ ' + (fromName || 'Start') + ' → ' + (toName || 'End');
+  const a = (fromName && typeof fromName === 'object') ? endpointLabel(fromName) : (fromName || 'Start');
+  const b = (toName && typeof toName === 'object') ? endpointLabel(toName) : (toName || 'End');
+  return '→ ' + (a || 'Start') + ' → ' + (b || 'End');
 }
 function formatLabelLayerName(kind, text) {
   const prefix = kind === 'block' ? 'Condition' : kind === 'diamond' ? 'Branch' : 'Label';
@@ -1623,7 +1633,7 @@ async function draw(v) {
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
 
-  setName(v, formatConnectorName(a.name, b.name));
+  setName(v, formatConnectorName(a, b));
   // Sync front-layer inner end segments (overlay stubs)
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
@@ -2607,7 +2617,7 @@ async function makeDiamond(c, at) {
   d.label = '';
   delete d.labelSynced;
   d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
-  c.name = formatConnectorName(a.name, dia.name);
+  c.name = formatConnectorName(a, dia);
   writeData(c, d);
   await draw(c);
   // ◆ → B : a new connector in the same style.
@@ -2630,7 +2640,7 @@ async function makeDiamond(c, at) {
     od.from = dia.id;
     od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
     const ob = await figma.getNodeByIdAsync(od.to);
-    o.name = formatConnectorName(dia.name, alive(ob) ? ob.name : '');
+    o.name = formatConnectorName(dia, alive(ob) ? ob : '');
     writeData(o, od);
     await draw(o);
   }
@@ -2851,7 +2861,7 @@ async function linkToDiamond(dia, c) {
   d.from = dia.id;
   d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
-  c.name = formatConnectorName(dia.name, alive(b) ? b.name : '');
+  c.name = formatConnectorName(dia, alive(b) ? b : '');
   writeData(c, d);
   await draw(c);
   await assignDiamondSides(dia);
@@ -3101,7 +3111,7 @@ async function handleMissing(v, d, a, b) {
   if (na && nb && na.id !== nb.id) {
     d.from = na.id; d.to = nb.id;
     delete d.orphanSince; orphanIds.delete(v.id);
-    v.name = formatConnectorName(na.name, nb.name);
+    v.name = formatConnectorName(na, nb);
     writeData(v, d);
     await setConnectorHidden(v, d, false);
     await draw(v);
@@ -3162,7 +3172,7 @@ async function connect(a, b) {
     return existing;
   }
   const v = figma.createVector();
-  v.name = formatConnectorName(a.name, b.name);
+  v.name = formatConnectorName(a, b);
   const par = chooseParent(a, b);
   if (settings.layerOrder === 'behind') {
     try { par.insertChild(0, v); } catch (e) { par.appendChild(v); }
@@ -3244,7 +3254,7 @@ async function retargetTo(target) {
     delete d.fb;
     if (isDiamond(target)) d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', endSide: 'left', endCap: 'NONE' });   // into the diamond's left point
     if (alive(from)) {
-      c.name = formatConnectorName(from.name, target.name);
+      c.name = formatConnectorName(from, target);
       const par = chooseParent(from, target);
       if (c.parent !== par) par.appendChild(c);
     }
@@ -3324,7 +3334,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
-    if (alive(a) && alive(b)) c.name = formatConnectorName(a.name, b.name);
+    if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
     await draw(c);
   }
@@ -3511,7 +3521,7 @@ function scheduleRename() {
       for (const { v, d } of rows) {
         const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
         if (!alive(a) || !alive(b)) continue;
-        const nextName = formatConnectorName(a.name, b.name);
+        const nextName = formatConnectorName(a, b);
         setName(v, nextName);
         if (d.startOverlayId) setName(await getNodeCached(d.startOverlayId), nextName + ' (start)');
         if (d.endOverlayId) setName(await getNodeCached(d.endOverlayId), nextName + ' (end)');
@@ -3550,10 +3560,10 @@ function onNodeChange(e) {
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
       if (props.indexOf('name') !== -1) {
-        // O(1) lookup: only react when a direct connector endpoint itself was renamed
-        const direct = byEnd.get(c.id);
-        if (direct && direct.size) {
-          direct.forEach(id => pendingRenameIds.add(id));
+        // O(1) lookup: react when either a direct endpoint OR its enclosing frame/screen was renamed
+        const affected = endIndex.get(c.id);
+        if (affected && affected.size) {
+          affected.forEach(id => pendingRenameIds.add(id));
           scheduleRename();
         }
       }
@@ -4073,7 +4083,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '26';
+const ENGINE_VERSION = '27';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

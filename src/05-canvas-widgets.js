@@ -537,7 +537,7 @@ async function makeDiamond(c, at) {
   d.label = '';
   delete d.labelSynced;
   d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
-  c.name = formatConnectorName(a.name, dia.name);
+  c.name = formatConnectorName(a, dia);
   writeData(c, d);
   await draw(c);
   // ◆ → B : a new connector in the same style.
@@ -560,7 +560,7 @@ async function makeDiamond(c, at) {
     od.from = dia.id;
     od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
     const ob = await figma.getNodeByIdAsync(od.to);
-    o.name = formatConnectorName(dia.name, alive(ob) ? ob.name : '');
+    o.name = formatConnectorName(dia, alive(ob) ? ob : '');
     writeData(o, od);
     await draw(o);
   }
@@ -781,7 +781,7 @@ async function linkToDiamond(dia, c) {
   d.from = dia.id;
   d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
-  c.name = formatConnectorName(dia.name, alive(b) ? b.name : '');
+  c.name = formatConnectorName(dia, alive(b) ? b : '');
   writeData(c, d);
   await draw(c);
   await assignDiamondSides(dia);
