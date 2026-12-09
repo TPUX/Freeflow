@@ -95,7 +95,7 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 26;   // 26: preserve manual channel bendOffset on resize/vector edit & self-heal split-Z overlays
+const RENDER_VERSION = 27;   // 27: corner-vertex drag support & monotonic bendOffset clamping (prevents elbow collapse)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1432,6 +1432,14 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
     if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
       nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
     }
+    // Preserve monotonicity relative to adjacent vertical legs so the elbow never collapses
+    const prevY = out[horiz.i - 1].y, afterY = out[horiz.i + 2].y;
+    if (Math.abs(prevY - horiz.y) > 1 && horiz.i !== 1) {
+      nextY = horiz.y > prevY ? Math.max(prevY + 16, nextY) : Math.min(prevY - 16, nextY);
+    }
+    if (Math.abs(afterY - horiz.y) > 1 && horiz.i + 1 !== out.length - 2) {
+      nextY = horiz.y > afterY ? Math.max(afterY + 16, nextY) : Math.min(afterY - 16, nextY);
+    }
     out[horiz.i].y = nextY;
     out[horiz.i + 1].y = nextY;
   }
@@ -1444,6 +1452,14 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
     if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
       nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
     }
+    // Preserve monotonicity relative to adjacent horizontal legs so the vertical riser never collapses onto the opposite leg
+    const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
+    if (Math.abs(prevX - vert.x) > 1) {
+      nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
+    }
+    if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
+      nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
+    }
     out[vert.i].x = nextX;
     out[vert.i + 1].x = nextX;
   }
@@ -1451,10 +1467,10 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
   return simplify(out);
 }
 
-// Pure helper: extract the designer's intended channel offset { dx, dy } after a manual resize or
-// vector-edit of the connector's main vector. Returns null for rigid translations (accidental move)
-// or negligible changes so the caller snaps the connector cleanly back to its anchored route.
-function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, curBox, expBox) {
+// Pure helper: extract the designer's intended channel offset { dx, dy } after a manual resize,
+// segment drag, or single corner-vertex drag of the connector's main vector. Returns null for
+// rigid translations (accidental move) or negligible changes so the caller snaps cleanly back.
+function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, curBox, expBox, curVerts) {
   if (!Array.isArray(curSegs) || !curSegs.length || !Array.isArray(expectedMainPts) || expectedMainPts.length < 4) {
     return null;
   }
@@ -1482,28 +1498,51 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   const { horiz, vert } = findInteriorChannels(expectedMainPts);
   let deltaX = 0, deltaY = 0;
 
-  if (horiz) {
-    let bestOv = 0, bestY = null;
-    for (let i = 0; i < curSegs.length; i++) {
-      const a = curSegs[i][0], b = curSegs[i][1];
-      if (Math.abs(a.y - b.y) > 1 || Math.abs(a.x - b.x) < 2) continue;
-      const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
-      const ov = Math.min(x2, horiz.x2) - Math.max(x1, horiz.x1);
-      if (ov > bestOv) { bestOv = ov; bestY = (a.y + b.y) / 2; }
+  // Fast & exact path when vertex count matches 1:1 (handles bounding-box resize, segment drag,
+  // AND dragging a single corner vertex without ever confusing opposite-side stubs).
+  if (Array.isArray(curVerts) && curVerts.length === expectedMainPts.length) {
+    if (horiz) {
+      const dy0 = curVerts[horiz.i].y - expectedMainPts[horiz.i].y;
+      const dy1 = curVerts[horiz.i + 1].y - expectedMainPts[horiz.i + 1].y;
+      deltaY = Math.abs(dy0) >= Math.abs(dy1) ? dy0 : dy1;
     }
-    if (bestY !== null) deltaY = bestY - horiz.y;
-  }
+    if (vert) {
+      const dx0 = curVerts[vert.i].x - expectedMainPts[vert.i].x;
+      const dx1 = curVerts[vert.i + 1].x - expectedMainPts[vert.i + 1].x;
+      deltaX = Math.abs(dx0) >= Math.abs(dx1) ? dx0 : dx1;
+    }
+  } else {
+    // Fallback when CAD crossing gaps split segments into extra vertices:
+    // skip endpoint stubs (segments touching first/last vertex) so opposite-side stubs never alias.
+    const startV = curVerts && curVerts.length ? curVerts[0] : null;
+    const endV = curVerts && curVerts.length ? curVerts[curVerts.length - 1] : null;
+    const isEndPt = p => (startV && Math.hypot(p.x - startV.x, p.y - startV.y) < 1) ||
+                         (endV && Math.hypot(p.x - endV.x, p.y - endV.y) < 1);
+    if (horiz) {
+      let bestOv = 0, bestY = null;
+      for (let i = 0; i < curSegs.length; i++) {
+        const a = curSegs[i][0], b = curSegs[i][1];
+        if (isEndPt(a) || isEndPt(b)) continue;
+        if (Math.abs(a.y - b.y) > 1 || Math.abs(a.x - b.x) < 2) continue;
+        const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
+        const ov = Math.min(x2, horiz.x2) - Math.max(x1, horiz.x1);
+        if (ov > bestOv) { bestOv = ov; bestY = (a.y + b.y) / 2; }
+      }
+      if (bestY !== null) deltaY = bestY - horiz.y;
+    }
 
-  if (vert) {
-    let bestOv = 0, bestX = null;
-    for (let i = 0; i < curSegs.length; i++) {
-      const a = curSegs[i][0], b = curSegs[i][1];
-      if (Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) < 2) continue;
-      const y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
-      const ov = Math.min(y2, vert.y2) - Math.max(y1, vert.y1);
-      if (ov > bestOv) { bestOv = ov; bestX = (a.x + b.x) / 2; }
+    if (vert) {
+      let bestOv = 0, bestX = null;
+      for (let i = 0; i < curSegs.length; i++) {
+        const a = curSegs[i][0], b = curSegs[i][1];
+        if (isEndPt(a) || isEndPt(b)) continue;
+        if (Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) < 2) continue;
+        const y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
+        const ov = Math.min(y2, vert.y2) - Math.max(y1, vert.y1);
+        if (ov > bestOv) { bestOv = ov; bestX = (a.x + b.x) / 2; }
+      }
+      if (bestX !== null) deltaX = bestX - vert.x;
     }
-    if (bestX !== null) deltaX = bestX - vert.x;
   }
 
   if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return null;
@@ -1680,6 +1719,10 @@ async function draw(v) {
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
   s._directFrames = frameObstacles;
+  // One-time heal if a v26 connector had a collapsed bendOffset from single-corner drag
+  if (Number(d.ver) === 26 && d.bendOffset && Array.isArray(d.pts) && d.pts.length < 4) {
+    delete d.bendOffset;
+  }
   s._bendOffset = (s.path === 'elbow' && d.bendOffset) ? d.bendOffset : null;
   const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
@@ -3628,6 +3671,9 @@ async function refreshChanged(full = true) {
           const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
             Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
           const vn = v.vectorNetwork;
+          const curVerts = (vn && Array.isArray(vn.vertices))
+            ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
+            : [];
           const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
             ? vn.segments.map(sg => {
                 const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
@@ -3637,7 +3683,7 @@ async function refreshChanged(full = true) {
                 ];
               })
             : [];
-          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox);
+          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
           if (nextOff) {
             d.bendOffset = nextOff;
             writeData(v, d);
@@ -4341,7 +4387,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '28';
+const ENGINE_VERSION = '29';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

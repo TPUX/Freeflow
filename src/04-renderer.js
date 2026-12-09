@@ -162,6 +162,10 @@ async function draw(v) {
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
   s._directFrames = frameObstacles;
+  // One-time heal if a v26 connector had a collapsed bendOffset from single-corner drag
+  if (Number(d.ver) === 26 && d.bendOffset && Array.isArray(d.pts) && d.pts.length < 4) {
+    delete d.bendOffset;
+  }
   s._bendOffset = (s.path === 'elbow' && d.bendOffset) ? d.bendOffset : null;
   const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 

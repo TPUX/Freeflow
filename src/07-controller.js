@@ -436,6 +436,9 @@ async function refreshChanged(full = true) {
           const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
             Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
           const vn = v.vectorNetwork;
+          const curVerts = (vn && Array.isArray(vn.vertices))
+            ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
+            : [];
           const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
             ? vn.segments.map(sg => {
                 const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
@@ -445,7 +448,7 @@ async function refreshChanged(full = true) {
                 ];
               })
             : [];
-          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox);
+          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
           if (nextOff) {
             d.bendOffset = nextOff;
             writeData(v, d);

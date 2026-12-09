@@ -445,4 +445,21 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   // 3. Clamping prevents folding upward into Start frame (must stay >= EA.bottom + 4 = -1209)
   const clamped = applyBendOffset(basePts, { dx: 0, dy: -200 }, ['bottom', 'left'], EA, EB);
   assert.equal(clamped[1].y, -1209);
+
+  // 4. Dragging a single corner vertex (bottom-right corner moved by (-50, +80), making both legs diagonal)
+  const cornerVerts = [
+    { x: 1255, y: -1213 },
+    { x: 1255, y: -1197 },
+    { x: 2153, y: -1117 },
+    { x: 2203, y: -1530 },
+    { x: 2219, y: -1530 }
+  ];
+  const cornerSegs = cornerVerts.slice(0, -1).map((p, i) => [p, cornerVerts[i + 1]]);
+  const cornerOff = extractBendOffsetFromEdit(cornerSegs, baseSplit.main, null, { x: 1255, y: -1530, w: 964, h: 413 }, expBox, cornerVerts);
+  assert.deepEqual({ dx: cornerOff.dx, dy: cornerOff.dy }, { dx: -50, dy: 80 });
+
+  // 5. Monotonicity clamp prevents extreme negative dx (-948) from collapsing the 5-point elbow into a 3-point backward L
+  const clampedX = applyBendOffset(basePts, { dx: -948, dy: 366 }, ['bottom', 'left'], EA, EB);
+  assert.equal(clampedX.length, 5);
+  assert.equal(clampedX[2].x, 1271); // >= p0.x (1255) + 16
 });
