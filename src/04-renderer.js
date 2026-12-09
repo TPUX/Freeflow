@@ -1,0 +1,524 @@
+// ---------- placement ----------
+function ancestors(n) {
+  const out = []; let p = n.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') { out.push(p); p = p.parent; }
+  return out;
+}
+// Outermost container of n that does not also contain `other` (or n itself).
+function escapeBox(n, other) {
+  let R = box(n);
+  const shared = new Set(ancestors(other).map(p => p.id));
+  for (const p of ancestors(n)) {
+    if (shared.has(p.id) || p.id === other.id) break;
+    const pb = box(p);
+    if (pb) R = pb;
+  }
+  return R;
+}
+// Frames the line should know about: everything frame-like at the level where the two ends'
+// containers sit (Sections are looked into), near the two ends. Connectors and labels are skipped.
+const FRAME_TYPES = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'GROUP'];
+const LABEL_COST = 12, LABEL_CLEAR = 6;
+function routeFrames(a, b, A, B, selfId) {
+  const setB = new Set([b].concat(ancestors(b)).map(n => n.id));
+  let lca = figma.currentPage;
+  if (setB.has(a.id)) lca = a;
+  else for (const p of ancestors(a)) { if (setB.has(p.id)) { lca = p; break; } }
+  const M = 500;
+  const rx = Math.min(A.x, B.x) - M, ry = Math.min(A.y, B.y) - M;
+  const rx2 = Math.max(A.x + A.w, B.x + B.w) + M, ry2 = Math.max(A.y + A.h, B.y + B.h) + M;
+  const out = [];
+  const visit = (n, depth) => {
+    const kids = n.children || [];
+    for (const c of kids) {
+      if (c.visible === false || c.id === a.id || c.id === b.id) continue;
+      // Freeflow's own flow pieces: IF cards and diamonds are solid; another line's label is a soft
+      // obstacle; this line's own label, lines and option pills are ignored.
+      const card = isDiamondBlock(c) || isDiamond(c);
+      const otherLabel = !card && isLabel(c) && gpd(c, LABEL_KEY) !== selfId;
+      if (!card && !otherLabel && isOurs(c)) continue;
+      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
+      if (!card && !otherLabel && FRAME_TYPES.indexOf(c.type) === -1) continue;
+      const R = box(c);
+      if (!R || R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
+      if (otherLabel) { R.cost = LABEL_COST; R.clear = LABEL_CLEAR; }
+      out.push(R);
+      if (out.length > 120) return;
+    }
+  };
+  try { visit(lca, 0); } catch (e) { /* best effort */ }
+  return out;
+}
+function insideInstance(n) {
+  let p = n;
+  while (p && p.type !== 'PAGE') { if (p.type === 'INSTANCE') return true; p = p.parent; }
+  return false;
+}
+// Put the connector in the closest shared Section / plain Frame so it moves with it.
+function chooseParent(a, b) {
+  const bAnc = new Set(ancestors(b).map(n => n.id));
+  for (const p of ancestors(a)) {
+    if (!bAnc.has(p.id) || insideInstance(p)) continue;
+    if (p.type === 'SECTION') return p;
+    if ((p.type === 'FRAME' || p.type === 'COMPONENT') && p.layoutMode === 'NONE') return p;
+  }
+  return figma.currentPage;
+}
+
+// Several lines leaving (or arriving at) the same side of the same object get their own points,
+// LANE px apart around the side's center, ordered by where each line goes so they never cross
+// at the start. One line stays exactly on the center; diamonds' points are never spread.
+async function slotOffset(selfId, endNode, side, role, selfFar) {
+  const E = box(endNode);
+  if (!SIDES[side] || !E || isDiamond(endNode)) return { off: 0, list: [] };
+  const vert = side === 'left' || side === 'right';   // points spread along y for left/right sides
+  const list = [{ id: selfId, key: vert ? selfFar.y : selfFar.x, self: true }];
+  for (const id of connectorsAt(endNode.id)) {
+    if (id === selfId || !connectorIds.has(id)) continue;
+    const c = await figma.getNodeByIdAsync(id);
+    const pd = alive(c) ? readData(c) : null;
+    if (!pd) continue;
+    const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
+    if (!mine) continue;
+    const far = await figma.getNodeByIdAsync(role === 'from' ? pd.to : pd.from);
+    const fb = alive(far) ? box(far) : null;
+    if (!fb) continue;
+    list.push({ id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c, pd });
+  }
+  list.sort((p, q) => (p.key - q.key) || (p.id < q.id ? -1 : 1));
+  const n = list.length, len = vert ? E.h : E.w;
+  const gap = Math.min(LANE, (len - 4) / Math.max(1, n));
+  list.forEach((e, i) => { e.off = n > 1 ? Math.round((i - (n - 1) / 2) * gap * 2) / 2 : 0; });
+  return { off: list.find(e => e.self).off, list };
+}
+// Peers whose point should move because a line joined or left their side → redraw them too.
+function reslot(list, role, selfId) {
+  list.forEach(e => {
+    if (e.self || !e.pd) return;
+    const cur = role === 'from' ? (e.pd.o0 || 0) : (e.pd.o3 || 0);
+    if (Math.abs(cur - e.off) < 0.01) return;
+    e.pd.ver = -1; writeData(e.c, e.pd);   // forces a redraw on the next pass
+    pendingIds.add(e.id);
+  });
+}
+
+// ---------- drawing ----------
+async function draw(v) {
+  const d = readData(v);
+  if (!d) return false;
+  const a = await figma.getNodeByIdAsync(d.from);
+  const b = await figma.getNodeByIdAsync(d.to);
+  if (!alive(a) || !alive(b) || !box(a) || !box(b)) { await handleMissing(v, d, a, b); return false; }
+  d.fa = fingerprint(a); d.fb = fingerprint(b);   // what each end is attached to, for reattaching later
+  if (d.orphanSince) { delete d.orphanSince; orphanIds.delete(v.id); await setConnectorHidden(v, d, false); }
+
+  const A = box(a), B = box(b);
+  const s = Object.assign({}, DEFAULTS, d.style);
+  const sides0 = resolveSides(A, B, s, 0);
+  const cA = { x: A.x + A.w / 2, y: A.y + A.h / 2 }, cB = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
+  const slotA = await slotOffset(v.id, a, sides0[0], 'from', cB), slotB = await slotOffset(v.id, b, sides0[1], 'to', cA);
+  s._o0 = slotA.off; s._o3 = slotB.off;
+  const others = [];
+  const useAvoid = s.routing === 'avoid';
+  if (s.path === 'elbow' && useAvoid) linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
+  const EA = escapeBox(a, b), EB = escapeBox(b, a);
+  const frameObstacles = routeFrames(a, b, A, B, v.id);
+  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, useAvoid ? others : null);
+
+  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames
+  const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
+    ? pickVisibleLabelPoint(g.verts, frameObstacles.concat([EA, EB]))
+    : null;
+  const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
+  const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+
+  // Option B ("Subway Tunnel") split-Z rendering:
+  // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
+  // while the inter-frame main span sits Behind frames so cross-screen lines stay clean underneath.
+  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
+  const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
+  const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+
+  const par = v.parent;
+  if (par && 'children' in par && par.type !== 'INSTANCE') {
+    if (!putMainInFront) {
+      if (par.children[0] !== v) { try { par.insertChild(0, v); } catch (e) { /* ignore */ } }
+    } else {
+      if (par.children[par.children.length - 1] !== v) { try { par.appendChild(v); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  const mainVerts = putMainInFront ? g.verts : tunnel.main;
+  const mainSegs = (putMainInFront || s.path !== 'elbow')
+    ? g.segs
+    : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
+
+  let minX = Infinity, minY = Infinity;
+  mainVerts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  const off = parentOffset(v.parent);
+  setNum(v, 'x', minX - off.x);
+  setNum(v, 'y', minY - off.y);
+
+  const last = mainVerts.length - 1;
+  const hasStartOv = !putMainInFront && !!tunnel.startSeg;
+  const hasEndOv = !putMainInFront && !!tunnel.endSeg;
+  const vertices = mainVerts.map((p, i) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+    strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
+    strokeJoin: 'ROUND',
+    cornerRadius: (s.path === 'elbow' && i > 0 && i < last) ? Math.max(0, Number(s.radius) || 0) : 0
+  }));
+  const segments = mainSegs.map(sg => ({
+    start: sg.start, end: sg.end,
+    tangentStart: sg.tangentStart || { x: 0, y: 0 },
+    tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
+  }));
+
+  try {
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  } catch (e) {
+    vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  }
+
+  const w = Math.max(0.5, Number(s.width) || 1);
+  if (v.fills.length) v.fills = [];
+  setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
+  setNum(v, 'strokeWeight', w);
+  setDash(v, s.dashed ? DASH.slice() : []);
+
+  // Sync front-layer inner end segments (overlay stubs)
+  await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
+  await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
+
+  d.sig = sigOf(A, B);
+  d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
+  d.ver = RENDER_VERSION;
+  d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
+  d.pts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  writeData(v, d);
+  // A line joined or left this side → neighbours move to their new points; then route this line
+  // once more so it runs cleanly beside them.
+  const before = pendingIds.size;
+  reslot(slotA.list, 'from', v.id); reslot(slotB.list, 'to', v.id);
+  if (pendingIds.size > before) {
+    d.ver = -1; writeData(v, d); pendingIds.add(v.id);
+    try { schedule(); } catch (e) { /* ignore */ }
+  }
+  await placeLabel(v, d, labelMid, labelDir, s);
+  if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
+  if (tipConnector && tipConnector.id === v.id) positionTip();
+  return true;
+}
+
+async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
+  let ov = d[key] ? await figma.getNodeByIdAsync(d[key]) : null;
+  if (!alive(ov)) ov = null;
+  if (!segPts || segPts.length < 2) {
+    if (ov) ov.remove();
+    delete d[key];
+    return;
+  }
+  const par = v.parent;
+  if (!ov) {
+    ov = figma.createVector();
+    ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
+    par.appendChild(ov);
+    spd(ov, OVERLAY_KEY, v.id);
+    d[key] = ov.id;
+  } else if (ov.parent !== par) {
+    par.appendChild(ov);
+  } else if (par.children[par.children.length - 1] !== ov) {
+    try { par.appendChild(ov); } catch (e) { /* ignore */ }
+  }
+
+  let minX = Infinity, minY = Infinity;
+  segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  const off = parentOffset(par);
+  setNum(ov, 'x', minX - off.x);
+  setNum(ov, 'y', minY - off.y);
+
+  const verts = segPts.map((p, i) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+    strokeCap: i === 0 ? startCap : endCap,
+    strokeJoin: 'ROUND',
+    cornerRadius: 0
+  }));
+  try {
+    await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  } catch (e) {
+    verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
+    await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  }
+  if (ov.fills.length) ov.fills = [];
+  setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
+  setNum(ov, 'strokeWeight', w);
+  setDash(ov, s.dashed ? DASH.slice() : []);
+}
+
+// Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
+async function placeLabel(v, d, mid, dir, s) {
+  let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  if (!alive(lab)) lab = null;
+
+  // Text edited directly on the canvas wins over the stored label.
+  if (lab) {
+    const tNode = labelTextNode(lab);
+    if (tNode && typeof d.labelSynced === 'string' && tNode.characters !== d.labelSynced) {
+      d.label = tNode.characters;
+      if (tNode.characters.trim() && tNode.characters.trim() !== INLINE_PLACEHOLDER && tNode.characters.trim() !== PLACEHOLDER) {
+        delete d.isPlaceholder;
+      }
+    }
+  }
+  // Labels are a Group wrapping an auto-layout frame (groups show no name on the canvas).
+  // Rebuild anything older: plain groups, or bare frames from the previous version.
+  const isCurrent = lab && lab.type === 'GROUP' && lab.children.length === 1 && lab.children[0].type === 'FRAME' && lab.children[0].layoutMode !== 'NONE';
+  if (lab && !isCurrent) { labelIds.delete(lab.id); lab.remove(); lab = null; delete d.labelColor; }
+  // Rebuild when the label style changed (chip ↔ block) or the label predates styles.
+  const want = s.labelStyle === 'block' ? 'block' : 'chip';
+  const pts = d.pts && d.pts.length > 1 ? d.pts : null;
+  // A chip the user dragged: remember its new spot as a position along the line.
+  if (lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
+    const c0 = centerOf(lab);
+    if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 1) {
+      d.labelT = tOfPoint(pts, c0);
+      // Which side of the line it was dropped on: left / center / right
+      // (above / center / below on horizontal lines). It stays on that side from now on.
+      const q = pointAtT(pts, d.labelT);
+      const vert = q.dir && Math.abs(q.dir.y) > Math.abs(q.dir.x);
+      const offN = vert ? c0.x - q.x : c0.y - q.y;
+      const half = (vert ? lab.width : lab.height) / 2;
+      const side = Math.abs(offN) < Math.max(6, half * 0.5) ? 'center' : vert ? (offN < 0 ? 'left' : 'right') : (offN < 0 ? 'top' : 'bottom');
+      d.style = Object.assign({}, d.style, { labelPos: side });
+      d.keepLabel = true;   // moved by hand → it's a real label now
+      s.labelPos = side;
+    }
+  }
+  // Switching chip ↔ block: the new one goes exactly where the old one was.
+  let placeAt = d.placeAt || null;   // one-shot spot (e.g. where the pills were)
+  delete d.placeAt;
+  if (lab && gpd(lab, 'style') !== want) {
+    placeAt = centerOf(lab) || placeAt;
+    labelIds.delete(lab.id); lab.remove(); lab = null;
+  }
+  if (placeAt && want === 'chip' && pts) d.labelT = tOfPoint(pts, placeAt);
+
+  const text = String(d.label || '').trim();
+  if (!text) {
+    if (lab) { labelIds.delete(lab.id); lab.remove(); }
+    delete d.labelId; delete d.labelSynced; delete d.labelColor;
+    writeData(v, d);
+    return;
+  }
+
+  await figma.loadFontAsync(LABEL_FONT);
+  await figma.loadFontAsync(LABEL_BOLD);
+  const parent = v.parent;
+  let t;
+  const created = !lab;
+  if (!lab) {
+    const inner = want === 'block' ? buildBlock() : buildChip();
+    parent.appendChild(inner);
+    const near = placeAt || (pts && d.labelT != null ? pointAtT(pts, d.labelT) : mid);
+    const off0 = parentOffset(parent);
+    inner.x = Math.round(near.x - off0.x); inner.y = Math.round(near.y - off0.y);   // build in place, no flash at the corner
+    lab = figma.group([inner], parent);
+    lab.name = inner.name;
+    inner.name = want === 'block' ? 'Block' : 'Chip';
+    t = labelTextNode(lab);
+    spd(lab, LABEL_KEY, v.id);
+    spd(lab, 'style', want);
+    d.labelId = lab.id;
+    labelIds.add(lab.id);
+  } else {
+    if (lab.parent !== parent) parent.appendChild(lab);
+    t = labelTextNode(lab);
+    if (!t) { t = figma.createText(); t.name = 'Label text'; t.fontName = LABEL_BOLD; t.fontSize = 12; t.fills = [{ type: 'SOLID', color: WHITE }]; lab.children[0].appendChild(t); }
+  }
+
+  if (t.characters !== text) {
+    try { await figma.loadFontAsync(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
+    t.characters = text;
+  }
+  delete d.labelColor;
+  if (want === 'block') styleIfBlock(lab);   // tag color applied just below
+  applyTone(lab, s.tone);   // chip / block tag follow the element's color
+  if (want === 'chip') {
+    const innerChip = lab.type === 'GROUP' ? lab.children[0] : lab;
+    const isPh = !!(d.isPlaceholder && (text === INLINE_PLACEHOLDER || text === PLACEHOLDER));
+    if (innerChip) {
+      setNum(innerChip, 'opacity', isPh ? 0.82 : 1);
+      setDash(innerChip, isPh ? [3, 3] : []);
+    }
+    setNum(t, 'opacity', isPh ? 0.72 : 1);
+  }
+  d.labelSynced = t.characters;
+
+  // Block statements stay where they are: they're placed (centered on the line) only
+  // when first created or switched to Block; after that, moving the block or its
+  // objects never snaps it back.
+  const realign = !!d.realign; delete d.realign;   // alignment picked in the toolbar → move the block once
+  if (want === 'block' && !created && !realign) { anchorLabelGrowth(lab); d.labelLast = centerOf(lab); writeData(v, d); return; }
+
+  const bw = lab.width, bh = lab.height;
+  const off = parentOffset(parent);
+  // Position: centered on the line, or beside it (left/right; above/below on horizontal lines).
+  const LABEL_OFFSET = 6;
+  let base = mid;
+  if (want === 'block' && realign && pts) { const c1 = centerOf(lab); base = c1 ? pointAtT(pts, tOfPoint(pts, c1)) : mid; dir = base.dir || dir; }
+  else if (want === 'block' && placeAt) base = placeAt;
+  else if (pts && d.labelT != null) { const q = pointAtT(pts, d.labelT); base = q; dir = q.dir; }
+  let cx = base.x, cy = base.y;
+  const pos = want === 'block' && !realign ? 'center' : (s.labelPos || 'center');
+  if (pos !== 'center') {
+    // The edge nearest the anchor point stays put: left / right beside it, top / bottom above / below.
+    const gap = LABEL_OFFSET + Math.max(1, Number(s.width) || 1) / 2;
+    if (pos === 'left') cx -= bw / 2 + gap;
+    else if (pos === 'right') cx += bw / 2 + gap;
+    else if (pos === 'top') cy -= bh / 2 + gap;
+    else if (pos === 'bottom') cy += bh / 2 + gap;
+  }
+  // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
+  // left of the line → right-aligned (the edge near the line stays put as the text changes).
+  if (want === 'chip') {
+    const align = pos === 'right' ? 'LEFT' : pos === 'left' ? 'RIGHT' : 'CENTER';
+    if (t.textAlignHorizontal !== align) t.textAlignHorizontal = align;
+    const inner = lab.children[0];
+    const pa = align === 'LEFT' ? 'MIN' : align === 'RIGHT' ? 'MAX' : 'CENTER';
+    if (inner && inner.layoutMode !== 'NONE' && inner.primaryAxisAlignItems !== pa) inner.primaryAxisAlignItems = pa;
+  }
+  setNum(lab, 'x', Math.round(cx - off.x - bw / 2));
+  if (want === 'chip' && pos !== 'top' && pos !== 'bottom') {
+    // keep where a one-line chip would sit; extra lines push it up, not down
+    const h0 = Math.min(bh, parseFloat(gpd(lab, 'h0')) || bh);
+    setNum(lab, 'y', Math.round(cy - off.y + h0 / 2 - bh));
+  } else setNum(lab, 'y', Math.round(cy - off.y - bh / 2));
+  spd(lab, 'h', String(bh));
+  spd(lab, 'w', String(bw));
+  spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
+  { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
+  d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
+  if ((tipLabel && tipLabel.id === lab.id) || (tipConnector && tipConnector.id === v.id)) positionTip();
+  writeData(v, d);
+}
+
+// Labels grow upward: when the text wraps to more lines, keep the bottom edge where it was
+// so the card never spills down over the line below it.
+function anchorLabelGrowth(lab) {
+  if (!alive(lab)) return false;
+  const h = lab.height, w = lab.width;
+  const prev = parseFloat(gpd(lab, 'h'));
+  let moved = false;
+  if (prev && Math.abs(h - prev) > 0.5) { lab.y = Math.round(lab.y - (h - prev)); moved = true; }
+  spd(lab, 'h', String(h));
+  // Width: keep the edge (or center) that faces the line — centered chips stay centered,
+  // chips left of the line keep their right edge, chips right of it keep their left edge.
+  const prevW = parseFloat(gpd(lab, 'w'));
+  const ax = gpd(lab, 'ax') || 'left';
+  if (prevW && Math.abs(w - prevW) > 0.5 && ax !== 'left') {
+    lab.x = Math.round(lab.x - (w - prevW) * (ax === 'center' ? 0.5 : 1));
+    moved = true;
+  }
+  spd(lab, 'w', String(w));
+  const h0 = parseFloat(gpd(lab, 'h0'));
+  if (!h0 || h < h0) spd(lab, 'h0', String(h));
+  if (moved) {
+    // tell the connector this was us, not a drag
+    try {
+      const cid = gpd(lab, LABEL_KEY);
+      if (cid) figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = centerOf(lab); writeData(v, d); } });
+    } catch (e) { /* ignore */ }
+    if (tipLabel && tipLabel.id === lab.id) positionTip();
+  }
+  return moved;
+}
+
+// Chip: blue pill with white text (same as the IF tag on the decision card).
+function buildChip() {
+  const lab = figma.createFrame();
+  lab.name = 'Label';
+  lab.layoutMode = 'HORIZONTAL';
+  lab.primaryAxisSizingMode = 'AUTO';
+  lab.counterAxisSizingMode = 'AUTO';
+  lab.primaryAxisAlignItems = 'CENTER';
+  lab.counterAxisAlignItems = 'CENTER';
+  lab.paddingLeft = lab.paddingRight = 10;
+  lab.paddingTop = lab.paddingBottom = 4;
+  lab.cornerRadius = 999;
+  lab.clipsContent = false;
+  lab.fills = [{ type: 'SOLID', color: CHIP_FILL }];
+  lab.strokes = [{ type: 'SOLID', color: CHIP_STROKE }];
+  lab.strokeWeight = 1;
+  const t = figma.createText();
+  t.name = 'Label text';
+  t.fontName = LABEL_BOLD;
+  t.fontSize = 12;
+  t.fills = [{ type: 'SOLID', color: WHITE }];
+  t.textAutoResize = 'WIDTH_AND_HEIGHT';
+  lab.appendChild(t);
+  return lab;
+}
+
+// Block: dark decision card — IF tag + the label as the question.
+function buildBlock() {
+  const lab = figma.createFrame();
+  lab.name = 'Label · Block';
+  lab.layoutMode = 'VERTICAL';
+  lab.resize(BLOCK_WIDTH, 80);              // resize first — it resets sizing modes
+  lab.counterAxisSizingMode = 'FIXED';      // fixed width
+  lab.primaryAxisSizingMode = 'AUTO';       // height hugs the question
+  lab.counterAxisAlignItems = 'MIN';
+  lab.paddingLeft = lab.paddingRight = 20;
+  lab.paddingTop = lab.paddingBottom = 16;
+  lab.itemSpacing = 10;
+  lab.cornerRadius = 16;
+  lab.clipsContent = false;
+  lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
+  lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  lab.strokeWeight = 1;
+  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  const tag = buildChip();
+  tag.name = 'Tag';
+  tag.counterAxisSizingMode = 'FIXED';
+  tag.resize(34, 24);
+  tag.primaryAxisSizingMode = 'AUTO';
+  tag.paddingTop = tag.paddingBottom = 0;
+  tag.cornerRadius = 12;
+  const tagText = tag.findOne(n => n.type === 'TEXT');
+  tagText.name = 'Tag text';
+  tagText.fontName = LABEL_FONT;
+  tagText.fontSize = 13;
+  tagText.characters = 'IF';
+  lab.appendChild(tag);
+  const t = figma.createText();
+  t.name = 'Label text';
+  t.fontName = LABEL_BOLD;
+  t.fontSize = 17;
+  t.lineHeight = { unit: 'PERCENT', value: 125 };
+  t.fills = [{ type: 'SOLID', color: WHITE }];
+  t.textAutoResize = 'HEIGHT';
+  t.resize(BLOCK_WIDTH - 40, Math.max(1, t.height));   // give it a width before it fills the card
+  lab.appendChild(t);
+  t.layoutSizingHorizontal = 'FILL';
+  applyTone(lab, '');   // default IF tag
+  return lab;
+}
+// Bring any earlier IF block (older Freeflow dark card, or the yellow card) to the Toolkit Decision Card spec.
+function styleIfBlock(lab, tone) {
+  const inner = lab && lab.type === 'GROUP' ? lab.children[0] : lab;
+  if (!inner || inner.type !== 'FRAME') return;
+  setPaints(inner, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]);
+  setPaints(inner, 'strokes', [{ type: 'SOLID', color: WHITE, opacity: 0.12 }]);
+  setNum(inner, 'strokeWeight', 1);
+  setNum(inner, 'cornerRadius', 16);
+  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }]);
+  const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
+  if (t) { try { setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE }]); if (t.fontSize !== 17) t.fontSize = 17; } catch (e) { /* font not loaded */ } }
+  const tag = inner.findOne(n => n.name === 'Tag');
+  if (tag) { setNum(tag, 'cornerRadius', 12); if (tag.height !== 24) { tag.paddingTop = tag.paddingBottom = 0; tag.counterAxisSizingMode = 'FIXED'; tag.resize(tag.width, 24); tag.primaryAxisSizingMode = 'AUTO'; } }
+  if (tone !== undefined) applyTone(lab, tone);
+}
+

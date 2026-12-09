@@ -1,14 +1,14 @@
-// Freeflow — flow connectors for Figma.
-// The whole plugin is one function so the same engine can run outside the plugin:
-// on open, Freeflow stores its source in the file (shared plugin data 'freeflow' → engine.*),
-// and Claude runs it through the Figma API to draw connectors that are 100% Freeflow objects.
+// FreeConnect (Freeflow Fork) — built from src/ via scripts/build.mjs.
+// Do not edit code.js directly; edit modules in src/ and run: node scripts/build.mjs
 function freeflowEngine(FREEFLOW_API) {
+// === MODULE: src/01-config.js ===
 // Freeflow — a free, unlimited flow-connector plugin for Figma (Autoflow-style).
 // Select an object, Shift-click the next one, and an arrow is drawn between them.
 // Connectors follow their endpoints while the plugin is open.
 
 const KEY = 'freeflow';            // pluginData on connector vectors (JSON)
 const LABEL_KEY = 'freeflowLabel'; // pluginData on label frames (connector id)
+const OVERLAY_KEY = 'freeflowOverlay'; // pluginData on front-layer inner end segments (connector id)
 const LABEL_FONT = { family: 'Inter', style: 'Medium' };
 const LABEL_BOLD = { family: 'Inter', style: 'Semi Bold' };
 const TIP_KEY = 'freeflowTip';      // pluginData on the canvas tooltip (label style picker)
@@ -70,13 +70,15 @@ const DEFAULTS = {
   path: 'elbow',        // elbow | curved | straight
   startCap: 'NONE',
   endCap: 'ARROW_LINES',
-  color: '#FF9500',     // default line: Toolkit orange (transition), dotted
+  color: '#FF9500',     // default line: Toolkit orange (transition)
   width: 2,
   dashed: true,
   radius: 8,
   gap: 0,              // connectors always touch the frame edges
-  startSide: 'right',   // auto | top | right | bottom | left — default: out the right side
-  endSide: 'left',      // default: into the left side
+  startSide: 'auto',   // auto (shortest path) | top | right | bottom | left
+  endSide: 'auto',     // auto (shortest path) | top | right | bottom | left
+  routing: 'direct',   // direct (no obstacle detour) | avoid (route around frames)
+  layerOrder: 'behind', // behind (z-index under frames) | front (above frames)
   labelPos: 'center',   // left | center | right | top | bottom (relative to the point on the line)
   labelStyle: 'chip',   // chip | block (IF decision card)
   tone: '#FF9500',      // '' = blue chip / grey line, or a FLOW_COLORS hex
@@ -84,10 +86,19 @@ const DEFAULTS = {
   auto: true,
   collapsed: false
 };
-const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'labelPos', 'labelStyle', 'tone'];
-const RENDER_VERSION = 12;   // 12: crossing another line costs a little;   // 11: lines sharing a side spread 8px apart;   // 10: route around IF cards, diamonds and other lines' labels;   // 9: lines keep 8px apart instead of overlapping; 8: frame-aware elbow routing; 7: store line points for placing the Chip / Block pills   // bump to force existing connectors to redraw
+const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'routing', 'layerOrder', 'labelPos', 'labelStyle', 'tone'];
+const DEFAULT_PRESETS = [
+  { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'yes', name: 'Yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
+];
+let presets = DEFAULT_PRESETS.slice();
+const RENDER_VERSION = 14;   // 14: visible-gap label anchor for tunnel connectors; 13: split-Z overlays
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
+// === MODULE: src/02-store.js ===
 // ---------- storage ----------
 // Everything Freeflow knows lives in *shared* plugin data under the 'freeflow' namespace, so
 // connectors drawn by Claude (through the Figma API, using this same engine) and by the
@@ -212,11 +223,12 @@ async function rebuildIndex() {
 }
 function isConnector(n) { try { return alive(n) && gpd(n, KEY) !== ''; } catch (e) { return false; } }
 function isLabel(n) { try { return alive(n) && gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; } }
+function isOverlay(n) { try { return alive(n) && gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; } }
 function isTip(n) { try { return alive(n) && gpd(n, TIP_KEY) !== ''; } catch (e) { return false; } }
 function isDiamond(n) { try { return alive(n) && gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; } }
 function isDiamondBlock(n) { try { return alive(n) && gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; } }
 // Diamonds are normal connectable objects; their block statements are not.
-function isOurs(n) { return isConnector(n) || isLabel(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n); }
+function isOurs(n) { return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n); }
 function isLabelPart(n) { let p = n && n.parent; while (p && p.type !== 'PAGE') { if (isLabel(p) || isTip(p) || isDiamondBlock(p)) return true; p = p.parent; } return false; }
 // The editable text in a label (chip: its only text; block: the question, not the IF tag).
 function labelTextNode(lab) {
@@ -237,6 +249,7 @@ function parentOffset(p) {
   return { x: t[0][2], y: t[1][2] };
 }
 
+// === MODULE: src/03-routing.js ===
 // ---------- routing ----------
 // Connectors always attach at the midpoint of a side: left, top, right or bottom center.
 const SIDES = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
@@ -574,6 +587,134 @@ function pointAtT(pts, t) {
 }
 function centerOf(n) { const b = n && n.absoluteBoundingBox; return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; }
 
+// Pure helper for Option B ("Subway Tunnel" split-Z rendering):
+// Given an elbow polyline `verts` (p0..p3) and the outermost non-shared frame boxes EA / EB,
+// splits off any inner-frame entry/exit segments so they render on the Front layer (visible
+// over their own opaque screen), while the inter-frame middle span renders Behind all screens.
+function splitTunnelSegments(verts, sides, EA, EB, pathType) {
+  if (pathType !== 'elbow' || !verts || verts.length < 2) {
+    return { main: verts, startSeg: null, endSeg: null };
+  }
+  const p0 = verts[0], p3 = verts[verts.length - 1];
+  const da = SIDES[sides[0]], db = SIDES[sides[1]];
+  const eA = EA && da ? pushToEdge(p0, da, EA) : p0;
+  const eB = EB && db ? pushToEdge(p3, db, EB) : p3;
+  const hasStart = Math.hypot(eA.x - p0.x, eA.y - p0.y) > 1.5;
+  const hasEnd = Math.hypot(eB.x - p3.x, eB.y - p3.y) > 1.5;
+  if (!hasStart && !hasEnd) {
+    return { main: verts, startSeg: null, endSeg: null };
+  }
+
+  // Trim start/end along the first/last straight run to eA / eB
+  let main = verts.map(p => ({ x: p.x, y: p.y }));
+  let startSeg = null;
+  let endSeg = null;
+
+  if (hasStart) {
+    startSeg = [{ x: p0.x, y: p0.y }, { x: eA.x, y: eA.y }];
+    // Advance main[0] to eA (and collapse if coincident with main[1])
+    main[0] = { x: eA.x, y: eA.y };
+    if (main.length > 2 && Math.hypot(main[0].x - main[1].x, main[0].y - main[1].y) < 1) {
+      main.shift();
+    }
+  }
+
+  if (hasEnd) {
+    endSeg = [{ x: eB.x, y: eB.y }, { x: p3.x, y: p3.y }];
+    const lastIdx = main.length - 1;
+    main[lastIdx] = { x: eB.x, y: eB.y };
+    if (main.length > 2 && Math.hypot(main[lastIdx].x - main[lastIdx - 1].x, main[lastIdx].y - main[lastIdx - 1].y) < 1) {
+      main.pop();
+    }
+  }
+
+  // If the two ends are inside the same frame or overlap so main collapses, keep single front line
+  if (main.length < 2 || (main.length === 2 && Math.hypot(main[0].x - main[1].x, main[0].y - main[1].y) < 1)) {
+    return { main: verts, startSeg: null, endSeg: null, forceFront: true };
+  }
+
+  return { main, startSeg, endSeg, forceFront: false };
+}
+
+// Pure helper: clip segment a->b against axis-aligned box R, returning [u0, u1] in [0,1] or null.
+function segBoxClip(ax, ay, bx, by, R) {
+  const dx = bx - ax, dy = by - ay;
+  let t0 = 0, t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - R.x, (R.x + R.w) - ax, ay - R.y, (R.y + R.h) - ay];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-9) {
+      if (q[i] < 0) return null;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+      else { if (t < t0) return null; if (t < t1) t1 = t; }
+    }
+  }
+  return t1 > t0 ? [t0, t1] : null;
+}
+
+// Pure helper: pick the midpoint of the best visible (unoccluded) inter-frame gap along `pts`.
+// Prevents labels from floating over an unrelated middle frame when a connector tunnels behind it.
+function pickVisibleLabelPoint(pts, frameBoxes) {
+  if (!pts || pts.length < 2) return null;
+  if (!frameBoxes || !frameBoxes.length) {
+    const pm = polyMid(pts);
+    return { x: pm.x, y: pm.y, dir: pm.dir };
+  }
+  const visible = [];
+  let accLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    if (L < 1) continue;
+    const occ = [];
+    for (const R of frameBoxes) {
+      if (!R || R.w <= 0 || R.h <= 0) continue;
+      const hit = segBoxClip(a.x, a.y, b.x, b.y, R);
+      if (hit) occ.push(hit);
+    }
+    occ.sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    for (const iv of occ) {
+      if (!merged.length || iv[0] > merged[merged.length - 1][1]) merged.push([iv[0], iv[1]]);
+      else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv[1]);
+    }
+    let cur = 0;
+    const pushGap = (u0, u1) => {
+      const len = (u1 - u0) * L;
+      if (len >= 8) {
+        const um = (u0 + u1) / 2;
+        visible.push({
+          len,
+          dist: accLen + um * L,
+          x: a.x + (b.x - a.x) * um,
+          y: a.y + (b.y - a.y) * um,
+          dir: { x: b.x - a.x, y: b.y - a.y }
+        });
+      }
+    };
+    for (const iv of merged) {
+      if (iv[0] > cur) pushGap(cur, iv[0]);
+      cur = Math.max(cur, iv[1]);
+    }
+    if (cur < 1) pushGap(cur, 1);
+    accLen += L;
+  }
+  if (!visible.length) {
+    const pm = polyMid(pts);
+    return { x: pm.x, y: pm.y, dir: pm.dir };
+  }
+  let maxLen = 0;
+  for (const g of visible) if (g.len > maxLen) maxLen = g.len;
+  // Among gaps within 12px of the widest gap, pick the one closest to the start (left-to-right reading).
+  const best = visible
+    .filter(g => g.len >= maxLen - 12)
+    .sort((x, y) => x.dist - y.dist)[0];
+  return { x: best.x, y: best.y, dir: best.dir };
+}
+
+// === MODULE: src/04-renderer.js ===
 // ---------- placement ----------
 function ancestors(n) {
   const out = []; let p = n.parent;
@@ -695,24 +836,57 @@ async function draw(v) {
   const slotA = await slotOffset(v.id, a, sides0[0], 'from', cB), slotB = await slotOffset(v.id, b, sides0[1], 'to', cA);
   s._o0 = slotA.off; s._o3 = slotB.off;
   const others = [];
-  if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
-  const g = route(A, B, s, escapeBox(a, b), escapeBox(b, a), s.path === 'elbow' ? routeFrames(a, b, A, B, v.id) : null, others);
+  const useAvoid = s.routing === 'avoid';
+  if (s.path === 'elbow' && useAvoid) linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
+  const EA = escapeBox(a, b), EB = escapeBox(b, a);
+  const frameObstacles = routeFrames(a, b, A, B, v.id);
+  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, useAvoid ? others : null);
+
+  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames
+  const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
+    ? pickVisibleLabelPoint(g.verts, frameObstacles.concat([EA, EB]))
+    : null;
+  const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
+  const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+
+  // Option B ("Subway Tunnel") split-Z rendering:
+  // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
+  // while the inter-frame main span sits Behind frames so cross-screen lines stay clean underneath.
+  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
+  const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
+  const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+
+  const par = v.parent;
+  if (par && 'children' in par && par.type !== 'INSTANCE') {
+    if (!putMainInFront) {
+      if (par.children[0] !== v) { try { par.insertChild(0, v); } catch (e) { /* ignore */ } }
+    } else {
+      if (par.children[par.children.length - 1] !== v) { try { par.appendChild(v); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  const mainVerts = putMainInFront ? g.verts : tunnel.main;
+  const mainSegs = (putMainInFront || s.path !== 'elbow')
+    ? g.segs
+    : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
   let minX = Infinity, minY = Infinity;
-  g.verts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  mainVerts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(v.parent);
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
-  const last = g.verts.length - 1;
-  const vertices = g.verts.map((p, i) => ({
+  const last = mainVerts.length - 1;
+  const hasStartOv = !putMainInFront && !!tunnel.startSeg;
+  const hasEndOv = !putMainInFront && !!tunnel.endSeg;
+  const vertices = mainVerts.map((p, i) => ({
     x: p.x - minX,
     y: p.y - minY,
-    strokeCap: i === 0 ? s.startCap : i === last ? s.endCap : 'NONE',
+    strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
     strokeJoin: 'ROUND',
     cornerRadius: (s.path === 'elbow' && i > 0 && i < last) ? Math.max(0, Number(s.radius) || 0) : 0
   }));
-  const segments = g.segs.map(sg => ({
+  const segments = mainSegs.map(sg => ({
     start: sg.start, end: sg.end,
     tangentStart: sg.tangentStart || { x: 0, y: 0 },
     tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
@@ -721,7 +895,6 @@ async function draw(v) {
   try {
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   } catch (e) {
-    // Older Figma builds may not know newer cap types — fall back to a basic arrow.
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
@@ -732,10 +905,14 @@ async function draw(v) {
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
 
+  // Sync front-layer inner end segments (overlay stubs)
+  await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
+  await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
+
   d.sig = sigOf(A, B);
   d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
   d.ver = RENDER_VERSION;
-  d.mid = { x: g.mid.x, y: g.mid.y };   // absolute midpoint, used to place the Chip / Block pills
+  d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   writeData(v, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -746,10 +923,56 @@ async function draw(v) {
     d.ver = -1; writeData(v, d); pendingIds.add(v.id);
     try { schedule(); } catch (e) { /* ignore */ }
   }
-  await placeLabel(v, d, g.mid, g.midDir, s);
+  await placeLabel(v, d, labelMid, labelDir, s);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
+}
+
+async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
+  let ov = d[key] ? await figma.getNodeByIdAsync(d[key]) : null;
+  if (!alive(ov)) ov = null;
+  if (!segPts || segPts.length < 2) {
+    if (ov) ov.remove();
+    delete d[key];
+    return;
+  }
+  const par = v.parent;
+  if (!ov) {
+    ov = figma.createVector();
+    ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
+    par.appendChild(ov);
+    spd(ov, OVERLAY_KEY, v.id);
+    d[key] = ov.id;
+  } else if (ov.parent !== par) {
+    par.appendChild(ov);
+  } else if (par.children[par.children.length - 1] !== ov) {
+    try { par.appendChild(ov); } catch (e) { /* ignore */ }
+  }
+
+  let minX = Infinity, minY = Infinity;
+  segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  const off = parentOffset(par);
+  setNum(ov, 'x', minX - off.x);
+  setNum(ov, 'y', minY - off.y);
+
+  const verts = segPts.map((p, i) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+    strokeCap: i === 0 ? startCap : endCap,
+    strokeJoin: 'ROUND',
+    cornerRadius: 0
+  }));
+  try {
+    await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  } catch (e) {
+    verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
+    await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  }
+  if (ov.fills.length) ov.fills = [];
+  setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
+  setNum(ov, 'strokeWeight', w);
+  setDash(ov, s.dashed ? DASH.slice() : []);
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
@@ -760,7 +983,12 @@ async function placeLabel(v, d, mid, dir, s) {
   // Text edited directly on the canvas wins over the stored label.
   if (lab) {
     const tNode = labelTextNode(lab);
-    if (tNode && typeof d.labelSynced === 'string' && tNode.characters !== d.labelSynced) d.label = tNode.characters;
+    if (tNode && typeof d.labelSynced === 'string' && tNode.characters !== d.labelSynced) {
+      d.label = tNode.characters;
+      if (tNode.characters.trim() && tNode.characters.trim() !== INLINE_PLACEHOLDER && tNode.characters.trim() !== PLACEHOLDER) {
+        delete d.isPlaceholder;
+      }
+    }
   }
   // Labels are a Group wrapping an auto-layout frame (groups show no name on the canvas).
   // Rebuild anything older: plain groups, or bare frames from the previous version.
@@ -835,6 +1063,15 @@ async function placeLabel(v, d, mid, dir, s) {
   delete d.labelColor;
   if (want === 'block') styleIfBlock(lab);   // tag color applied just below
   applyTone(lab, s.tone);   // chip / block tag follow the element's color
+  if (want === 'chip') {
+    const innerChip = lab.type === 'GROUP' ? lab.children[0] : lab;
+    const isPh = !!(d.isPlaceholder && (text === INLINE_PLACEHOLDER || text === PLACEHOLDER));
+    if (innerChip) {
+      setNum(innerChip, 'opacity', isPh ? 0.82 : 1);
+      setDash(innerChip, isPh ? [3, 3] : []);
+    }
+    setNum(t, 'opacity', isPh ? 0.72 : 1);
+  }
   d.labelSynced = t.characters;
 
   // Block statements stay where they are: they're placed (centered on the line) only
@@ -1002,6 +1239,7 @@ function styleIfBlock(lab, tone) {
   if (tone !== undefined) applyTone(lab, tone);
 }
 
+// === MODULE: src/05-canvas-widgets.js ===
 // ---------- label style tooltip (on canvas, next to a selected label) ----------
 // Two option pills, each its own Group (so one click selects the option and no
 // frame names show on the canvas).
@@ -1683,30 +1921,151 @@ async function setLabelStyle(connectorId, style, at) {
   return nd && nd.labelId ? await figma.getNodeByIdAsync(nd.labelId) : null;
 }
 
-// ---------- quick label: click a line → its label text is selected → press Enter to type ----------
-// Plugins can't listen for keys on the canvas, but Figma starts editing a selected text
-// layer when you press Enter. So selecting one connector selects its label text, adding a
-// "Label" placeholder chip if it has none. An untouched placeholder is removed again.
-// Selection left the placeholder label: keep what was typed, or remove an untouched placeholder.
-async function settlePlaceholder(sel) {
-  if (!placeholderFor) return;
-  const c = await figma.getNodeByIdAsync(placeholderFor);
-  const d = alive(c) ? readData(c) : null;
-  if (!d) { placeholderFor = null; return; }
-  const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
-  if (alive(lab) && sel.some(n => n.id === lab.id || (lab.findOne && lab.findOne(x => x.id === n.id)))) return;   // still on it
-  // Still working with this line (selected it again, or clicked one of its toolbar options) → keep waiting.
-  if (sel.some(n => n.id === c.id || tipChoice(n) || isTip(n))) return;
-  placeholderFor = null;
-  const t = alive(lab) ? labelTextNode(lab) : null;
-  const typed = t ? t.characters.trim() : '';
-  // A chip that was moved or aligned is kept even if nothing was typed yet.
-  d.label = typed && (typed !== PLACEHOLDER || d.keepLabel) ? typed : '';
-  delete d.labelSynced;
-  writeData(c, d);
-  await draw(c);   // recenters the chip on the line, or removes it
+// === MODULE: src/06-label-session.js ===
+// ---------- InlineLabelSessionModule (Deep Module + Adapter Seam) ----------
+// Manages the post-connect inline label lifecycle with one strict invariant:
+// whenever editing ends (selection leaves, Esc, blur, or commit), if the text is
+// empty or still the untouched placeholder hint, the ephemeral label is removed.
+
+const INLINE_PLACEHOLDER = 'Press Enter to label…';
+
+function createInlineLabelSession(adapter) {
+  let activeId = null;
+
+  return {
+    get placeholder() { return INLINE_PLACEHOLDER; },
+    get activeConnectorId() { return activeId; },
+    isActive(id) { return !!activeId && activeId === id; },
+
+    async begin(connectorId, opts) {
+      if (!connectorId) return null;
+      // Settle any previous unfinished session before opening a new one.
+      if (activeId && activeId !== connectorId) {
+        await this.settle([]);
+      }
+      activeId = connectorId;
+      placeholderFor = connectorId;
+      return adapter.open(connectorId, INLINE_PLACEHOLDER, opts || {});
+    },
+
+    async commit(text) {
+      if (!activeId) return;
+      const cid = activeId;
+      activeId = null;
+      placeholderFor = null;
+      const cleaned = String(text || '').trim();
+      const isEmpty = !cleaned || cleaned === INLINE_PLACEHOLDER || cleaned === PLACEHOLDER;
+      if (isEmpty) await adapter.remove(cid);
+      else await adapter.commit(cid, cleaned);
+    },
+
+    async cancel() {
+      if (!activeId) return;
+      const cid = activeId;
+      activeId = null;
+      placeholderFor = null;
+      await adapter.remove(cid);
+    },
+
+    async onSelectionChange(sel) {
+      if (!activeId) return;
+      const stillEditing = await adapter.isStillFocused(activeId, sel || []);
+      if (stillEditing) return;
+      await this.settle(sel || []);
+    },
+
+    async settle(sel) {
+      if (!activeId) return;
+      const cid = activeId;
+      activeId = null;
+      placeholderFor = null;
+      const state = await adapter.readDraft(cid);
+      if (!state) return;
+      const typed = String(state.text || '').trim();
+      const untouched = !typed || typed === INLINE_PLACEHOLDER || typed === PLACEHOLDER;
+      if (untouched && !state.keepLabel) {
+        await adapter.remove(cid);
+      } else {
+        await adapter.commit(cid, typed);
+      }
+    }
+  };
 }
 
+// Adapter B (default): Canvas-native TextNode at connector midpoint.
+// Places an unmistakable dashed placeholder Chip right on the connector midpoint,
+// selects its TextNode so pressing Enter starts native Figma typing immediately,
+// and cleans itself up automatically if the designer moves on without typing.
+const canvasNativeTextAdapter = {
+  async open(connectorId, hintText, opts) {
+    const c = await figma.getNodeByIdAsync(connectorId);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) return null;
+    // Never overwrite an already-labeled connector.
+    if (String(d.label || '').trim() && !d.isPlaceholder) return null;
+    d.label = hintText;
+    d.isPlaceholder = true;
+    delete d.labelSynced;
+    if (opts && opts.at) d.placeAt = opts.at;
+    writeData(c, d);
+    await draw(c);
+    const nd = readData(c);
+    const lab = nd && nd.labelId ? await figma.getNodeByIdAsync(nd.labelId) : null;
+    const t = alive(lab) ? labelTextNode(lab) : null;
+    if (t && alive(t)) {
+      figma.currentPage.selection = [t];
+    }
+    return lab;
+  },
+
+  async isStillFocused(connectorId, sel) {
+    const c = await figma.getNodeByIdAsync(connectorId);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) return false;
+    const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+    if (alive(lab) && sel.some(n => n.id === lab.id || (lab.findOne && lab.findOne(x => x.id === n.id)))) return true;
+    if (sel.some(n => n.id === c.id || tipChoice(n) || isTip(n))) return true;
+    return false;
+  },
+
+  async readDraft(connectorId) {
+    const c = await figma.getNodeByIdAsync(connectorId);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) return null;
+    const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+    const t = alive(lab) ? labelTextNode(lab) : null;
+    return { text: t ? t.characters : (d.label || ''), keepLabel: !!d.keepLabel };
+  },
+
+  async commit(connectorId, text) {
+    const c = await figma.getNodeByIdAsync(connectorId);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) return;
+    d.label = text;
+    delete d.isPlaceholder;
+    delete d.labelSynced;
+    writeData(c, d);
+    await draw(c);
+  },
+
+  async remove(connectorId) {
+    const c = await figma.getNodeByIdAsync(connectorId);
+    const d = alive(c) ? readData(c) : null;
+    if (!d) return;
+    d.label = '';
+    delete d.isPlaceholder;
+    delete d.labelSynced;
+    writeData(c, d);
+    await draw(c);
+  }
+};
+
+const labelSession = createInlineLabelSession(canvasNativeTextAdapter);
+async function settlePlaceholder(sel) {
+  return labelSession.onSelectionChange(sel);
+}
+
+// === MODULE: src/07-controller.js ===
 // ---------- reattach after a frame is replaced ----------
 // Each end of a line remembers what it was attached to (name, layer path inside its screen,
 // position). If that object disappears — the screen was replaced, pasted over, or an instance
@@ -1760,6 +2119,10 @@ async function setConnectorHidden(v, d, hidden) {
   v.visible = !hidden;
   const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (alive(lab)) lab.visible = !hidden;
+  for (const k of ['startOverlayId', 'endOverlayId']) {
+    const ov = d[k] ? await figma.getNodeByIdAsync(d[k]) : null;
+    if (alive(ov)) ov.visible = !hidden;
+  }
 }
 // An end of line `v` is gone: reattach it, or wait hidden for a replacement, then give up.
 async function handleMissing(v, d, a, b) {
@@ -1794,6 +2157,11 @@ function removeConnector(v, d) {
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
+  if (d) {
+    for (const k of ['startOverlayId', 'endOverlayId']) {
+      if (d[k]) figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
+    }
+  }
   connectorIds.delete(v.id); orphanIds.delete(v.id);
   if (alive(v)) v.remove();
 }
@@ -1823,7 +2191,12 @@ async function connect(a, b) {
   }
   const v = figma.createVector();
   v.name = a.name + ' → ' + b.name;
-  chooseParent(a, b).appendChild(v);
+  const par = chooseParent(a, b);
+  if (settings.layerOrder === 'behind') {
+    try { par.insertChild(0, v); } catch (e) { par.appendChild(v); }
+  } else {
+    par.appendChild(v);
+  }
   const data = { from: a.id, to: b.id, style: styleOf(settings) };
   if (pendingLabel.trim()) { data.label = pendingLabel.trim(); pendingLabel = ''; }
   writeData(v, data);
@@ -1832,6 +2205,9 @@ async function connect(a, b) {
   await draw(v);
   lastConnectorId = v.id;
   if (isDiamond(a)) await assignDiamondSides(a);   // routes it out of the right free point
+  if (!FREEFLOW_API && !data.label) {
+    await labelSession.begin(v.id);
+  }
   return v;
 }
 
@@ -1840,6 +2216,7 @@ async function selectedConnectors() {
   for (const n of figma.currentPage.selection) {
     let c = null;
     if (isConnector(n)) c = n;
+    else if (isOverlay(n)) c = await figma.getNodeByIdAsync(gpd(n, OVERLAY_KEY));
     else {
       let p = n;
       while (p && p.type !== 'PAGE' && !isLabel(p)) p = p.parent;
@@ -1854,13 +2231,16 @@ async function selectedConnectors() {
 // Right after a Shift-click draw, the two objects are still selected (not the connector).
 // Treat that just-drawn connector as the one being edited, so changing Start / End,
 // path, caps etc. in the panel redraws it.
+let justConnectedId = null;
 async function lastDrawnTarget() {
   if (!lastConnectorId) return null;
   const c = await figma.getNodeByIdAsync(lastConnectorId);
   const d = alive(c) ? readData(c) : null;
   if (!d) { lastConnectorId = null; return null; }
   const ids = figma.currentPage.selection.map(n => n.id);
-  return (ids.indexOf(d.from) !== -1 && ids.indexOf(d.to) !== -1) ? c : null;
+  const bothSelected = ids.indexOf(d.from) !== -1 && ids.indexOf(d.to) !== -1;
+  const targetOnly = ids.length === 1 && ids[0] === d.to;
+  return (bothSelected || targetOnly) ? c : null;
 }
 
 // Connectors the arrow keys act on (via Hammerspoon): connectors selected on the canvas
@@ -2120,7 +2500,7 @@ function onNodeChange(e) {
   // Freeflow's own labels, pills and diamond styling are ignored.
   let hit = false;
   for (const c of e.nodeChanges) {
-    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id)) continue;
+    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || (c.node && isOverlay(c.node))) continue;
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
       if (!props.some(p => GEOM_PROPS.has(p))) continue;
@@ -2251,25 +2631,25 @@ async function onSelectionChange(snapshot) {
     }
   }
   await settlePlaceholder(live);
-  // One line, or one label (or text inside it), selected → show the Chip / Block pills.
+  // Never pop floating canvas toolbars while a TEXT node is selected (distraction-free typing).
+  const isEditingText = live.length === 1 && live[0].type === 'TEXT';
   let tipFor = null;
-  if (live.length === 1) {
+  if (!isEditingText && live.length === 1) {
     if (isConnector(live[0])) tipFor = live[0];
-    else {
-      let p = live[0];
-      while (p && p.type !== 'PAGE') { if (isLabel(p)) { tipFor = await figma.getNodeByIdAsync(gpd(p, LABEL_KEY)); break; } p = p.parent; }
-    }
+    else if (isOverlay(live[0])) tipFor = await figma.getNodeByIdAsync(gpd(live[0], OVERLAY_KEY));
+    else if (isLabel(live[0])) tipFor = await figma.getNodeByIdAsync(gpd(live[0], LABEL_KEY));
   }
   let diaFor = null;
-  if (!tipFor && live.length === 1) {
+  if (!isEditingText && !tipFor && live.length === 1) {
     if (isDiamond(live[0])) diaFor = live[0];
-    else { let p = live[0]; while (p && p.type !== 'PAGE') { if (isDiamondBlock(p)) { diaFor = await figma.getNodeByIdAsync(gpd(p, BLOCK_FOR_KEY)); break; } p = p.parent; } }
+    else if (isDiamondBlock(live[0])) diaFor = await figma.getNodeByIdAsync(gpd(live[0], BLOCK_FOR_KEY));
   }
   if (alive(diaFor) && isDiamond(live[0])) {
     const t = await restoreDiamondBlock(diaFor);
     if (t && alive(t) && t.characters === PLACEHOLDER) { figma.currentPage.selection = [t]; ffNotify('IF card restored — press Enter to type the question', { timeout: 2500 }); }
   }
-  if (alive(diaFor)) { cancelTipRemoval(); await showDiamondTip(diaFor); }
+  if (isEditingText) { await removeTip(); }
+  else if (alive(diaFor)) { cancelTipRemoval(); await showDiamondTip(diaFor); }
   else if (alive(tipFor)) { cancelTipRemoval(); await showTip(tipFor); }
   else if (!live.some(n => tipChoice(n) || isTip(n))) scheduleTipRemoval();
   const nodes = sel.filter(n => !isOurs(n) && box(n));
@@ -2325,8 +2705,8 @@ async function postState() {
   if (cons.length === 1) {
     const d = readData(cons[0]);
     if (d) {
-      let label = d.label || '';
-      if (d.labelId) {
+      let label = d.isPlaceholder ? '' : (d.label || '');
+      if (!d.isPlaceholder && d.labelId) {
         const lab = await figma.getNodeByIdAsync(d.labelId);
         const tn = alive(lab) ? labelTextNode(lab) : null;
         if (tn) label = tn.characters;
@@ -2341,8 +2721,10 @@ async function postState() {
     if (alive(n)) nextFrom = n.name;
   }
   let armedName = null; if (armedFrom) { const an = await figma.getNodeByIdAsync(armedFrom); if (alive(an)) armedName = an.name; else armedFrom = null; }
+  const selSingle = figma.currentPage.selection.filter(n => alive(n) && !isOurs(n) && box(n));
+  const isNestedSingle = selSingle.length === 1 && topOf(selSingle[0]).id !== selSingle[0].id;
   const arrowTarget = (await arrowTargets()).length;
-  figma.ui.postMessage({ type: 'state', arrowTarget, armed: armedName, auto: autoConnect, nodes: order.length, connectors: cons.length, total: connectorIds.size, current, nextFrom, pendingLabel });
+  figma.ui.postMessage({ type: 'state', arrowTarget, armed: armedName, auto: autoConnect, nodes: order.length, connectors: cons.length, total: connectorIds.size, current, nextFrom, isNestedSingle, presets });
 }
 
 // ---------- UI messages ----------
@@ -2360,13 +2742,58 @@ async function handleMessage(msg) {
       break;
     }
     case 'toggle-auto': await setAutoConnect(!autoConnect); break;
+    case 'set-auto': await setAutoConnect(!!msg.on); break;
+    case 'cancel-arm': armedFrom = null; break;
+    case 'apply-preset': {
+      const p = presets.find(x => x.id === msg.id);
+      if (p) {
+        const patch = { color: p.color, dashed: !!p.dashed, path: p.path, startCap: p.startCap, endCap: p.endCap, width: p.width, radius: p.radius, routing: p.routing || 'direct', layerOrder: p.layerOrder || 'behind' };
+        const hex = String(p.color || '').toUpperCase();
+        patch.tone = FLOW_COLORS.some(([, h]) => h === hex) ? hex : '';
+        settings = Object.assign({}, DEFAULTS, settings, patch, { auto: autoConnect, mode: 'chain' });
+        figma.clientStorage.setAsync('settings', settings).catch(() => {});
+        await restyleSelected();
+      }
+      break;
+    }
+    case 'save-preset': {
+      const name = String(msg.name || '').trim().slice(0, 24);
+      if (name) {
+        const item = {
+          id: 'custom-' + Date.now(),
+          name,
+          color: settings.color,
+          dashed: !!settings.dashed,
+          path: settings.path,
+          startCap: settings.startCap,
+          endCap: settings.endCap,
+          width: settings.width,
+          radius: settings.radius,
+          routing: settings.routing || 'direct',
+          layerOrder: settings.layerOrder || 'behind',
+          builtIn: false
+        };
+        presets = presets.concat([item]);
+        figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+      }
+      break;
+    }
+    case 'delete-preset': {
+      presets = presets.filter(x => x.id !== msg.id || x.builtIn);
+      figma.clientStorage.setAsync('presets_v1', presets).catch(() => {});
+      break;
+    }
     case 'nudge-side': await nudgeSide(msg.which, msg.side); break;
     case 'retarget': await setRetarget(!!msg.on); break;
     case 'arm': armFromSelection(); break;
     case 'connect': await connectSelected(); break;
     case 'label': {
-      if ((await selectedConnectors()).length) await setLabel(msg.text || '');
-      else pendingLabel = msg.text || '';
+      const cons = await selectedConnectors();
+      if (cons.length === 1 && labelSession.isActive(cons[0].id)) {
+        await labelSession.commit(msg.text || '');
+      } else if (cons.length) {
+        await setLabel(msg.text || '');
+      }
       break;
     }
     case 'reverse': await reverseSelected(); break;
@@ -2378,7 +2805,7 @@ async function handleMessage(msg) {
       ffNotify('Freeflow: refreshed ' + n + ' connector' + (n === 1 ? '' : 's'));
       break;
     }
-    case 'resize': figma.ui.resize(msg.width || 240, Math.max(40, Math.min(800, msg.height | 0))); break;
+    case 'resize': figma.ui.resize(msg.width || 288, Math.max(40, Math.min(800, msg.height | 0))); break;
   }
   postState();
 }
@@ -2410,18 +2837,17 @@ async function init() {
     return;
   }
 
-  figma.showUI(__html__, { width: 240, height: 420, themeColors: true });
+  figma.showUI(__html__, { width: 288, height: 480, themeColors: true });
   try {
     const saved = await figma.clientStorage.getAsync('settings');
     if (saved) settings = Object.assign({}, DEFAULTS, saved);
   } catch (e) { /* ignore */ }
-  settings.color = DEFAULTS.color;   // every session starts orange, dotted
-  settings.tone = DEFAULTS.tone;
-  settings.dashed = DEFAULTS.dashed;
-  settings.startSide = DEFAULTS.startSide;   // and starts right → left
-  settings.endSide = DEFAULTS.endSide;
-  settings.labelPos = DEFAULTS.labelPos;     // labels start centered on the line
-  settings.labelStyle = 'chip';              // new labels are chips; switch to Block on the canvas
+  try {
+    const savedPresets = await figma.clientStorage.getAsync('presets_v1');
+    if (Array.isArray(savedPresets) && savedPresets.length) presets = savedPresets;
+  } catch (e) { /* ignore */ }
+  // Preserve user's last style & presets instead of resetting every session
+  settings.labelStyle = settings.labelStyle || 'chip';
   try { const a = await figma.clientStorage.getAsync('autoConnect'); if (typeof a === 'boolean') autoConnect = a; } catch (e) { /* ignore */ }
   // The "Toggle Shift-click connect" menu command flips it (bind a key to it in macOS
   // System Settings → Keyboard → App Shortcuts, e.g. ⌥`). The panel then opens as usual.
@@ -2449,7 +2875,7 @@ async function init() {
     refreshChanged().then(postState);
   });
 
-  figma.ui.postMessage({ type: 'init', settings });
+  figma.ui.postMessage({ type: 'init', settings, presets });
   await refreshAll(false);   // catch up on anything moved while the plugin was closed
   postState();
 }
@@ -2461,7 +2887,7 @@ async function apiNode(x) { return typeof x === 'string' ? await figma.getNodeBy
 function apiSettings(o) {
   o = o || {};
   const st = Object.assign({}, DEFAULTS, { labelStyle: 'chip', tone: DEFAULTS.tone });   // default: yellow/orange chip on the orange line, same as the panel
-  ['path', 'startCap', 'endCap', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'labelPos'].forEach(k => { if (o[k] !== undefined) st[k] = o[k]; });
+  ['path', 'startCap', 'endCap', 'width', 'dashed', 'radius', 'gap', 'startSide', 'endSide', 'routing', 'layerOrder', 'labelPos'].forEach(k => { if (o[k] !== undefined) st[k] = o[k]; });
   if (o.labelStyle === 'block') st.labelStyle = 'block';
   if (o.color) { const hex = FF_TONES[String(o.color).toLowerCase()] || String(o.color).toUpperCase(); st.tone = hex; st.color = hex; }
   return st;
@@ -2514,12 +2940,11 @@ const FreeflowAPI = {
 
 if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('Freeflow failed to start: ' + err.message); });
 return FreeflowAPI;
-
 }
 
-const ENGINE_VERSION = '1';
+const ENGINE_VERSION = '5';
 freeflowEngine(false);
-// Publish the engine into this file (only when it changed) so Claude can draw the same connectors.
+// Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
   const src = '(' + freeflowEngine.toString() + ')';
   const sig = ENGINE_VERSION + ':' + src.length;

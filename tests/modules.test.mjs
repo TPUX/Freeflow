@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '..');
+
+function loadRoutingModule() {
+  const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint };', ctx);
+  return ctx.__exports;
+}
+
+function loadLabelSessionFactory() {
+  const src = fs.readFileSync(path.join(root, 'src/06-label-session.js'), 'utf8');
+  const ctx = {
+    placeholderFor: null,
+    PLACEHOLDER: 'Label',
+    figma: {},
+    alive: () => false,
+    readData: () => null,
+    writeData: () => {},
+    draw: async () => {},
+    labelTextNode: () => null,
+    tipChoice: () => null,
+    isTip: () => false,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src + '\n;this.__exports = { createInlineLabelSession, INLINE_PLACEHOLDER };', ctx);
+  return ctx.__exports;
+}
+
+test('RoutingModule: auto shortest-path selects right->left for horizontal pair and bottom->top for vertical pair', () => {
+  const { resolveSides } = loadRoutingModule();
+  const A = { x: 0, y: 0, w: 400, h: 800 };
+  const B_right = { x: 660, y: 0, w: 400, h: 800 };
+  const B_below = { x: 0, y: 1100, w: 400, h: 800 };
+
+  assert.deepEqual(Array.from(resolveSides(A, B_right, { startSide: 'auto', endSide: 'auto' }, 0)), ['right', 'left']);
+  assert.deepEqual(Array.from(resolveSides(A, B_below, { startSide: 'auto', endSide: 'auto' }, 0)), ['bottom', 'top']);
+});
+
+test('RoutingModule: direct routing produces clean straight/2-bend path while avoid detours around middle obstacle', () => {
+  const { route } = loadRoutingModule();
+  const A = { x: 0, y: 100, w: 200, h: 200 };
+  const Mid = { x: 350, y: 50, w: 200, h: 300 };
+  const B = { x: 700, y: 100, w: 200, h: 200 };
+  const style = { path: 'elbow', startSide: 'right', endSide: 'left' };
+
+  const direct = route(A, B, style, A, B, null, null);
+  const avoid = route(A, B, style, A, B, [Mid], null);
+
+  // Direct stays at y=200 (2 vertices straight across)
+  assert.equal(direct.verts.every(p => p.y === 200), true);
+  // Avoid detours above or below Mid (y < 50 or y > 350)
+  assert.equal(avoid.verts.some(p => p.y < 50 || p.y > 350), true);
+});
+
+test('RoutingModule: splitTunnelSegments splits inner-frame stubs cleanly while leaving frame-to-frame unsplit', () => {
+  const { splitTunnelSegments } = loadRoutingModule();
+  const EA = { x: 0, y: 0, w: 400, h: 800 };
+  const EB = { x: 700, y: 0, w: 400, h: 800 };
+
+  // 1. Frame-to-frame -> zero split
+  const f2f = splitTunnelSegments([{ x: 400, y: 400 }, { x: 700, y: 400 }], ['right', 'left'], EA, EB, 'elbow');
+  assert.equal(f2f.startSeg, null);
+  assert.equal(f2f.endSeg, null);
+
+  // 2. Inner rect (right edge x=320) -> outer Frame B (left edge x=700)
+  const r2f = splitTunnelSegments([{ x: 320, y: 300 }, { x: 550, y: 300 }, { x: 550, y: 400 }, { x: 700, y: 400 }], ['right', 'left'], EA, EB, 'elbow');
+  assert.deepEqual(Array.from(r2f.startSeg, p => [p.x, p.y]), [[320, 300], [400, 300]]);
+  assert.equal(r2f.endSeg, null);
+  assert.deepEqual([r2f.main[0].x, r2f.main[0].y], [400, 300]);
+
+  // 3. Inner rect (x=320) -> inner circle (x=820 inside EB)
+  const r2c = splitTunnelSegments([{ x: 320, y: 300 }, { x: 550, y: 300 }, { x: 550, y: 450 }, { x: 820, y: 450 }], ['right', 'left'], EA, EB, 'elbow');
+  assert.deepEqual(Array.from(r2c.startSeg, p => [p.x, p.y]), [[320, 300], [400, 300]]);
+  assert.deepEqual(Array.from(r2c.endSeg, p => [p.x, p.y]), [[700, 450], [820, 450]]);
+  assert.deepEqual([r2c.main[0].x, r2c.main[0].y], [400, 300]);
+  assert.deepEqual([r2c.main[r2c.main.length - 1].x, r2c.main[r2c.main.length - 1].y], [700, 450]);
+});
+
+test('RoutingModule: pickVisibleLabelPoint places label in visible inter-frame gap instead of over middle frame', () => {
+  const { pickVisibleLabelPoint } = loadRoutingModule();
+  const F1 = { x: 0, y: 0, w: 300, h: 600 };
+  const F2 = { x: 400, y: 0, w: 300, h: 600 };   // middle frame covering x=400..700
+  const F3 = { x: 800, y: 0, w: 300, h: 600 };
+  // Line from inside F1 (x=220) straight across F2 to inside F3 (x=880)
+  const pts = [{ x: 220, y: 300 }, { x: 880, y: 300 }];
+  const pt = pickVisibleLabelPoint(pts, [F1, F2, F3]);
+  // Visible gaps are [300..400] (mid 350) and [700..800] (mid 750); must NOT land inside F2 (400..700)
+  assert.equal(pt.x >= 300 && pt.x <= 400, true, `Expected x in first visible gap [300..400], got ${pt.x}`);
+  assert.equal(pt.y, 300);
+});
+
+test('InlineLabelSessionModule: enforces empty/untouched placeholder auto-delete invariant across all exit paths', async () => {
+  const { createInlineLabelSession, INLINE_PLACEHOLDER } = loadLabelSessionFactory();
+
+  function makeFakeAdapter(draftText = INLINE_PLACEHOLDER, stillFocused = false) {
+    const calls = [];
+    const adapter = {
+      draft: { text: draftText, keepLabel: false },
+      focused: stillFocused,
+      async open(id, hint) { calls.push(['open', id, hint]); return { id: 'lab-1' }; },
+      async isStillFocused() { return adapter.focused; },
+      async readDraft() { return adapter.draft; },
+      async commit(id, text) { calls.push(['commit', id, text]); },
+      async remove(id) { calls.push(['remove', id]); },
+    };
+    return { adapter, calls };
+  }
+
+  // Case 1: Untouched placeholder -> auto-removed when selection leaves
+  {
+    const { adapter, calls } = makeFakeAdapter(INLINE_PLACEHOLDER, false);
+    const session = createInlineLabelSession(adapter);
+    await session.begin('c1');
+    assert.equal(session.isActive('c1'), true);
+    await session.onSelectionChange([{ id: 'other-frame' }]);
+    assert.equal(session.isActive('c1'), false);
+    assert.deepEqual(calls, [
+      ['open', 'c1', INLINE_PLACEHOLDER],
+      ['remove', 'c1'],
+    ]);
+  }
+
+  // Case 2: Cleared to whitespace -> auto-removed
+  {
+    const { adapter, calls } = makeFakeAdapter('   ', false);
+    const session = createInlineLabelSession(adapter);
+    await session.begin('c2');
+    await session.onSelectionChange([]);
+    assert.deepEqual(calls[1], ['remove', 'c2']);
+  }
+
+  // Case 3: User typed real label -> committed cleanly
+  {
+    const { adapter, calls } = makeFakeAdapter('Tap Save', false);
+    const session = createInlineLabelSession(adapter);
+    await session.begin('c3');
+    await session.onSelectionChange([{ id: 'next-frame' }]);
+    assert.deepEqual(calls[1], ['commit', 'c3', 'Tap Save']);
+  }
+
+  // Case 4: Still focused on label -> stays open
+  {
+    const { adapter, calls } = makeFakeAdapter(INLINE_PLACEHOLDER, true);
+    const session = createInlineLabelSession(adapter);
+    await session.begin('c4');
+    await session.onSelectionChange([{ id: 'lab-1' }]);
+    assert.equal(session.isActive('c4'), true);
+    assert.equal(calls.length, 1);
+  }
+});

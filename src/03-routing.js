@@ -1,0 +1,464 @@
+// ---------- routing ----------
+// Connectors always attach at the midpoint of a side: left, top, right or bottom center.
+const SIDES = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
+const SIDE_NAMES = ['top', 'right', 'bottom', 'left'];
+const STUB = 16;
+
+function sidePoint(R, side, gap) {
+  const d = SIDES[side];
+  const cx = R.x + R.w / 2, cy = R.y + R.h / 2;
+  const x = side === 'left' ? R.x : side === 'right' ? R.x + R.w : cx;
+  const y = side === 'top' ? R.y : side === 'bottom' ? R.y + R.h : cy;
+  return { x: x + d.x * gap, y: y + d.y * gap };
+}
+
+function autoSides(A, B) {
+  const acx = A.x + A.w / 2, acy = A.y + A.h / 2;
+  const bcx = B.x + B.w / 2, bcy = B.y + B.h / 2;
+  const gapX = Math.max(B.x - (A.x + A.w), A.x - (B.x + B.w));
+  const gapY = Math.max(B.y - (A.y + A.h), A.y - (B.y + B.h));
+  let horiz;
+  if (gapX > 0 && gapY > 0) horiz = gapX >= gapY;
+  else if (gapX > 0) horiz = true;
+  else if (gapY > 0) horiz = false;
+  else horiz = Math.abs(bcx - acx) >= Math.abs(bcy - acy);
+  if (horiz) return bcx >= acx ? ['right', 'left'] : ['left', 'right'];
+  return bcy >= acy ? ['bottom', 'top'] : ['top', 'bottom'];
+}
+
+// Pick the side of R that best faces point P (used when only one side is fixed).
+function facingSide(R, P, gap) {
+  let best = 'top', bestScore = Infinity;
+  SIDE_NAMES.forEach(side => {
+    const q = sidePoint(R, side, gap), d = SIDES[side];
+    const dist = Math.hypot(P.x - q.x, P.y - q.y);
+    const facing = (P.x - q.x) * d.x + (P.y - q.y) * d.y;   // >0 means P is in front of this side
+    const score = dist - (facing > 0 ? facing * 0.5 : 0) + (facing < 0 ? 10000 : 0);
+    if (score < bestScore) { bestScore = score; best = side; }
+  });
+  return best;
+}
+
+function resolveSides(A, B, s, gap) {
+  const fs = SIDES[s.startSide] ? s.startSide : null;
+  const fe = SIDES[s.endSide] ? s.endSide : null;
+  if (fs && fe) return [fs, fe];
+  if (!fs && !fe) return autoSides(A, B);
+  if (fs) return [fs, facingSide(B, sidePoint(A, fs, gap + STUB), gap)];
+  return [facingSide(A, sidePoint(B, fe, gap + STUB), gap), fe];
+}
+
+function swapXY(p) { return { x: p.y, y: p.x }; }
+function swapBox(R) { return { x: R.y, y: R.x, w: R.h, h: R.w }; }
+
+// Both ends horizontal (exit dir da.x, entry-side normal db.x).
+function routeHH(p0, p3, da, db, A, B, gap) {
+  const off = gap + STUB;
+  if (da.x === -db.x && (p3.x - p0.x) * da.x > 0) {            // facing each other
+    if (Math.abs(p0.y - p3.y) < 0.5) return [p0, p3];
+    const mx = (p0.x + p3.x) / 2;
+    return [p0, { x: mx, y: p0.y }, { x: mx, y: p3.y }, p3];
+  }
+  if (da.x === db.x) {                                           // same direction → U shape
+    const X = da.x > 0 ? Math.max(p0.x, p3.x) + STUB : Math.min(p0.x, p3.x) - STUB;
+    // Would a horizontal run cross the other box? Then detour above/below both.
+    const blocks = (R, y, x1, x2) => y > R.y - gap && y < R.y + R.h + gap &&
+      Math.max(R.x, Math.min(x1, x2)) < Math.min(R.x + R.w, Math.max(x1, x2));
+    if (blocks(B, p0.y, p0.x, X) || blocks(A, p3.y, p3.x, X)) {
+      const below = Math.max(A.y + A.h, B.y + B.h) + off;
+      const above = Math.min(A.y, B.y) - off;
+      const my = Math.abs(below - p0.y) <= Math.abs(p0.y - above) ? below : above;
+      const s0x = p0.x + da.x * STUB;
+      return [p0, { x: s0x, y: p0.y }, { x: s0x, y: my }, { x: X, y: my }, { x: X, y: p3.y }, p3];
+    }
+    return [p0, { x: X, y: p0.y }, { x: X, y: p3.y }, p3];
+  }
+  // Facing but behind each other → go around
+  const s0x = p0.x + da.x * STUB, s3x = p3.x + db.x * STUB;
+  let my = (p0.y + p3.y) / 2;
+  const inside = R => my > R.y - off && my < R.y + R.h + off;
+  if (inside(A) || inside(B)) {
+    const below = Math.max(A.y + A.h, B.y + B.h) + off;
+    const above = Math.min(A.y, B.y) - off;
+    my = Math.abs(below - my) <= Math.abs(my - above) ? below : above;
+  }
+  return [p0, { x: s0x, y: p0.y }, { x: s0x, y: my }, { x: s3x, y: my }, { x: s3x, y: p3.y }, p3];
+}
+
+// Horizontal exit, vertical entry.
+function routeHV(p0, p3, da, db) {
+  const c = { x: p3.x, y: p0.y };
+  if ((c.x - p0.x) * da.x > 0 && (c.y - p3.y) * db.y > 0) return [p0, c, p3];   // clean L
+  const s0 = { x: p0.x + da.x * STUB, y: p0.y };
+  const s3 = { x: p3.x, y: p3.y + db.y * STUB };
+  return [p0, s0, { x: s0.x, y: s3.y }, s3, p3];
+}
+
+function simplify(pts) {
+  const out = [];
+  pts.forEach(p => {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) return;
+    out.push(p);
+  });
+  for (let i = out.length - 2; i > 0; i--) {
+    const a = out[i - 1], b = out[i], c = out[i + 1];
+    if ((Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - c.x) < 0.01) || (Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - c.y) < 0.01)) out.splice(i, 1);
+  }
+  return out;
+}
+
+// Move point P straight out along direction d until it reaches the edge of box R.
+function pushToEdge(P, d, R) {
+  if (d.x > 0) return { x: Math.max(P.x, R.x + R.w), y: P.y };
+  if (d.x < 0) return { x: Math.min(P.x, R.x), y: P.y };
+  if (d.y > 0) return { x: P.x, y: Math.max(P.y, R.y + R.h) };
+  return { x: P.x, y: Math.min(P.y, R.y) };
+}
+
+// ---------- frame-aware elbow routing ----------
+// Rule: a line gets out of the frame it starts in the fastest way, and stays out of other
+// frames unless that frame holds the thing it's going to. Done as a cheapest-path search on a
+// grid built from the frame edges: distance inside the start frame costs 6×, inside the target's
+// frame 1.5×, inside any other frame 60× (so it goes around), and each bend ~24px.
+const ROUTE_CLEAR = 24;   // keep lines this far off other frames' edges
+const BEND_COST = 24;
+const ZONE_ESCAPE = 6, ZONE_ENTER = 1.5, ZONE_FOREIGN = 60, ZONE_BLOCK = 1000;
+const DIRS = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+function dirIndex(d) { return d.x > 0 ? 0 : d.y > 0 ? 1 : d.x < 0 ? 2 : 3; }
+function strictlyIn(P, R) { return P.x > R.x + 0.5 && P.x < R.x + R.w - 0.5 && P.y > R.y + 0.5 && P.y < R.y + R.h - 0.5; }
+
+// Other lines are lanes: running on top of one (or closer than LANE) costs extra, and the grid
+// gets lanes LANE px either side of every nearby line, so a new line runs alongside instead.
+const LANE = 8, OVERLAP_W = 8, CROSS_COST = 40;   // crossing a line is fine but not free: prefer the inside turn
+function gridRoute(p0, p3, da, db, A, B, frames, others) {
+  const s0 = { x: p0.x + da.x * STUB, y: p0.y + da.y * STUB };
+  const s3 = { x: p3.x + db.x * STUB, y: p3.y + db.y * STUB };
+  const zones = [];
+  const add = (R, endpointBox) => {
+    if (!R || !(R.w > 0) || !(R.h > 0)) return;
+    const c0 = strictlyIn(p0, R), c3 = strictlyIn(p3, R);
+    const soft = !endpointBox && !c0 && !c3 && R.cost != null;   // e.g. another line's label: go around, but no big detour
+    const w = c0 && c3 ? 1 : c0 ? ZONE_ESCAPE : c3 ? ZONE_ENTER : endpointBox ? ZONE_BLOCK : soft ? R.cost : ZONE_FOREIGN;
+    if (w === 1) return;
+    const pad = soft ? (R.clear || 0) : w === ZONE_BLOCK ? STUB : ROUTE_CLEAR;   // runs along an edge count as inside it
+    zones.push({ x: R.x - pad + 1, y: R.y - pad + 1, x2: R.x + R.w + pad - 1, y2: R.y + R.h + pad - 1, w, R, pad, soft });
+  };
+  add(A, true); add(B, true);
+  (frames || []).forEach(R => add(R, false));
+
+  const xs = [s0.x, s3.x], ys = [s0.y, s3.y];
+  zones.forEach(z => {
+    const R = z.R, p = z.pad;
+    xs.push(R.x, R.x + R.w, R.x - p, R.x + R.w + p, R.x - ROUTE_CLEAR, R.x + R.w + ROUTE_CLEAR);
+    ys.push(R.y, R.y + R.h, R.y - p, R.y + R.h + p, R.y - ROUTE_CLEAR, R.y + R.h + ROUTE_CLEAR);
+  });
+  const hseg = [], vseg = [];   // nearby segments of other lines
+  if (others && others.length) {
+    const M = 600, rx = Math.min(p0.x, p3.x) - M, rx2 = Math.max(p0.x, p3.x) + M, ry = Math.min(p0.y, p3.y) - M, ry2 = Math.max(p0.y, p3.y) + M;
+    others.forEach(pts => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (Math.max(a.x, b.x) < rx || Math.min(a.x, b.x) > rx2 || Math.max(a.y, b.y) < ry || Math.min(a.y, b.y) > ry2) continue;
+        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 0.5) { hseg.push({ c: a.y, lo: Math.min(a.x, b.x), hi: Math.max(a.x, b.x) }); ys.push(a.y - LANE, a.y + LANE); }
+        else if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 0.5) { vseg.push({ c: a.x, lo: Math.min(a.y, b.y), hi: Math.max(a.y, b.y) }); xs.push(a.x - LANE, a.x + LANE); }
+      }
+    });
+  }
+  // crossing: this step runs across a segment of another line (perpendicular)
+  const crossCost = (perp, c, lo, hi) => {
+    let n = 0;
+    for (const g of perp) if (g.c > lo + 0.01 && g.c < hi - 0.01 && c > g.lo + 0.01 && c < g.hi - 0.01) n++;
+    return n * CROSS_COST;
+  };
+  const overlapCost = (segs, c, lo, hi) => {
+    let o = 0;
+    for (const g of segs) if (Math.abs(g.c - c) < LANE - 0.5) { const ov = Math.min(hi, g.hi) - Math.max(lo, g.lo); if (ov > 0.5) o += ov; }
+    return o * OVERLAP_W;
+  };
+  const uniq = a => { a.sort((m, n) => m - n); const o = []; a.forEach(v => { if (!o.length || v - o[o.length - 1] > 0.01) o.push(v); }); return o; };
+  const mids = a => { const o = []; for (let i = 0; i < a.length; i++) { o.push(a[i]); if (i < a.length - 1 && a[i + 1] - a[i] > 3 * ROUTE_CLEAR) o.push((a[i] + a[i + 1]) / 2); } return o; };
+  const X = mids(uniq(xs)), Y = mids(uniq(ys));
+  const nx = X.length, ny = Y.length;
+  if (nx * ny > 20000) return null;   // too big to search quickly — fall back to the simple route
+  const ix0 = X.indexOf(s0.x), iy0 = Y.indexOf(s0.y), ix3 = X.indexOf(s3.x), iy3 = Y.indexOf(s3.y);
+  if (ix0 < 0 || iy0 < 0 || ix3 < 0 || iy3 < 0) return null;
+
+  // Outside every frame, cost rises gently the closer the line runs to a frame, so it takes
+  // the middle of a gap rather than hugging one side.
+  const NEAR = 160;
+  const weightAt = (x, y) => {
+    let w = 1, dmin = Infinity;
+    for (const z of zones) {
+      if (x > z.x && x < z.x2 && y > z.y && y < z.y2) { if (z.w > w) w = z.w; continue; }
+      if (z.w === ZONE_BLOCK || z.soft) continue;
+      const dx = Math.max(z.R.x - x, 0, x - (z.R.x + z.R.w)), dy = Math.max(z.R.y - y, 0, y - (z.R.y + z.R.h));
+      const dd = Math.max(dx, dy); if (dd < dmin) dmin = dd;
+    }
+    if (w === 1 && dmin < NEAR) w = 1 + 0.1 * (1 - dmin / NEAR);
+    return w;
+  };
+  const hW = new Float64Array((nx - 1) * ny).fill(-1), vW = new Float64Array(nx * (ny - 1)).fill(-1);
+  const edgeCost = (i, j, d) => {   // cost of one step from grid node (i,j) in direction d
+    if (d === 0 || d === 2) { const a = d === 0 ? i : i - 1; const k = a * ny + j; if (hW[k] < 0) hW[k] = (X[a + 1] - X[a]) * weightAt((X[a] + X[a + 1]) / 2, Y[j]) + overlapCost(hseg, Y[j], X[a], X[a + 1]) + crossCost(vseg, Y[j], X[a], X[a + 1]); return hW[k]; }
+    const b = d === 1 ? j : j - 1; const k = i * (ny - 1) + b; if (vW[k] < 0) vW[k] = (Y[b + 1] - Y[b]) * weightAt(X[i], (Y[b] + Y[b + 1]) / 2) + overlapCost(vseg, X[i], Y[b], Y[b + 1]) + crossCost(hseg, X[i], Y[b], Y[b + 1]); return vW[k];
+  };
+
+  // Dijkstra over (node, heading)
+  const N = nx * ny * 4, dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+  const heap = [];   // [cost, state]
+  const push = (c, st) => { heap.push([c, st]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  const sid = (i, j, d) => ((i * ny + j) << 2) | d;
+  const start = sid(ix0, iy0, dirIndex(da)); dist[start] = 0; push(0, start);
+  const arriveDir = dirIndex({ x: -db.x, y: -db.y });
+  let best = -1, bestCost = Infinity;
+  while (heap.length) {
+    const [c, st] = pop();
+    if (c > dist[st] || c >= bestCost) continue;
+    const d = st & 3, node = st >> 2, i = Math.floor(node / ny), j = node % ny;
+    if (i === ix3 && j === iy3) {
+      const fin = c + (d === arriveDir ? 0 : (d === (arriveDir + 2) % 4 ? 3 * BEND_COST : BEND_COST));
+      if (fin < bestCost) { bestCost = fin; best = st; }
+      continue;
+    }
+    for (let nd = 0; nd < 4; nd++) {
+      if (nd === (d + 2) % 4) continue;   // no U-turns in place
+      const ni = i + DIRS[nd].x, nj = j + DIRS[nd].y;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+      const nc = c + edgeCost(i, j, nd) + (nd === d ? 0 : BEND_COST);
+      const ns = sid(ni, nj, nd);
+      if (nc < dist[ns]) { dist[ns] = nc; prev[ns] = st; push(nc, ns); }
+    }
+  }
+  if (best < 0) return null;
+  const path = [];
+  for (let st = best; st >= 0; st = prev[st]) { const node = st >> 2; path.push({ x: X[Math.floor(node / ny)], y: Y[node % ny] }); }
+  path.reverse();
+  return simplify([p0].concat(path, [p3]));
+}
+
+// EA / EB: the outermost frames around each end that don't also contain the other end.
+// The line leaves EA (and enters EB) straight before it bends, so a button inside a
+// phone screen runs out of the screen first instead of bending inside it.
+function route(A, B, s, EA, EB, frames, others) {
+  const gap = 0;   // always run fully to the edge of the frames
+  EA = EA || A; EB = EB || B;
+  const sides = resolveSides(A, B, s, gap);
+  const sa = sides[0], sb = sides[1];
+  let p0 = sidePoint(A, sa, gap), p3 = sidePoint(B, sb, gap);
+  // several lines on the same side of one object are spread along it (see slotOffset)
+  const along = (P, side, o) => !o ? P : (side === 'left' || side === 'right') ? { x: P.x, y: P.y + o } : { x: P.x + o, y: P.y };
+  p0 = along(p0, sa, s._o0); p3 = along(p3, sb, s._o3);
+  const da = SIDES[sa], db = SIDES[sb];
+
+  if (s.path === 'straight') {
+    return { verts: [p0, p3], segs: [{ start: 0, end: 1 }], mid: { x: (p0.x + p3.x) / 2, y: (p0.y + p3.y) / 2 }, midDir: { x: p3.x - p0.x, y: p3.y - p0.y }, sides };
+  }
+
+  if (s.path === 'curved') {
+    const dist = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+    const k = Math.max(24, Math.min(dist * 0.5, 240));
+    const t0 = { x: da.x * k, y: da.y * k };
+    const t1 = { x: db.x * k, y: db.y * k };
+    const c1 = { x: p0.x + t0.x, y: p0.y + t0.y }, c2 = { x: p3.x + t1.x, y: p3.y + t1.y };
+    const mid = { x: (p0.x + 3 * c1.x + 3 * c2.x + p3.x) / 8, y: (p0.y + 3 * c1.y + 3 * c2.y + p3.y) / 8 };
+    const midDir = { x: p3.x + c2.x - c1.x - p0.x, y: p3.y + c2.y - c1.y - p0.y };
+    return { verts: [p0, p3], segs: [{ start: 0, end: 1, tangentStart: t0, tangentEnd: t1 }], mid, midDir, sides };
+  }
+
+  // elbow — frame-aware route when we know the frames around the line
+  if (frames) {
+    const fr = frames.concat([EA, EB]);
+    const smart = gridRoute(p0, p3, da, db, A, B, fr, others) || (others && others.length ? gridRoute(p0, p3, da, db, A, B, fr, null) : null);
+    if (smart) {
+      const segs = [];
+      for (let i = 0; i < smart.length - 1; i++) segs.push({ start: i, end: i + 1 });
+      const pm = polyMid(smart);
+      return { verts: smart, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+    }
+  }
+  // fallback — route between the escape points, then add the straight runs out of / into the frames
+  const q0 = pushToEdge(p0, da, EA), q3 = pushToEdge(p3, db, EB);
+  const hA = da.x !== 0, hB = db.x !== 0;
+  let pts;
+  if (hA && hB) pts = routeHH(q0, q3, da, db, EA, EB, gap);
+  else if (!hA && !hB) pts = routeHH(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db), swapBox(EA), swapBox(EB), gap).map(swapXY);
+  else if (hA) pts = routeHV(q0, q3, da, db);
+  else pts = routeHV(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db)).map(swapXY);
+  pts = simplify([p0].concat(pts, [p3]));
+
+  const segs = [];
+  for (let i = 0; i < pts.length - 1; i++) segs.push({ start: i, end: i + 1 });
+  const pm = polyMid(pts);
+  return { verts: pts, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+}
+
+function polyMid(pts) {
+  const lens = []; let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    lens.push(l); total += l;
+  }
+  let half = total / 2;
+  for (let i = 0; i < lens.length; i++) {
+    if (half <= lens[i] || i === lens.length - 1) {
+      const t = lens[i] ? half / lens[i] : 0;
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t, dir: { x: pts[i + 1].x - pts[i].x, y: pts[i + 1].y - pts[i].y } };
+    }
+    half -= lens[i];
+  }
+  return { x: pts[0].x, y: pts[0].y, dir: { x: 1, y: 0 } };
+}
+
+// Position along a polyline as a 0..1 fraction of its length, and back.
+function lineLen(pts) { let L = 0; for (let i = 0; i < pts.length - 1; i++) L += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y); return L; }
+function tOfPoint(pts, P) {
+  const L = lineLen(pts) || 1; let acc = 0, bestT = 0.5, bestD = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, l = Math.sqrt(l2);
+    const u = l2 ? Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / l2)) : 0;
+    const q = { x: a.x + dx * u, y: a.y + dy * u }, dd = Math.hypot(P.x - q.x, P.y - q.y);
+    if (dd < bestD) { bestD = dd; bestT = (acc + l * u) / L; }
+    acc += l;
+  }
+  return bestT;
+}
+function pointAtT(pts, t) {
+  const L = lineLen(pts); let rem = Math.max(0, Math.min(1, t)) * L;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (rem <= l || i === pts.length - 2) { const u = l ? rem / l : 0; return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, dir: { x: b.x - a.x, y: b.y - a.y } }; }
+    rem -= l;
+  }
+  return { x: pts[0].x, y: pts[0].y, dir: { x: 1, y: 0 } };
+}
+function centerOf(n) { const b = n && n.absoluteBoundingBox; return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; }
+
+// Pure helper for Option B ("Subway Tunnel" split-Z rendering):
+// Given an elbow polyline `verts` (p0..p3) and the outermost non-shared frame boxes EA / EB,
+// splits off any inner-frame entry/exit segments so they render on the Front layer (visible
+// over their own opaque screen), while the inter-frame middle span renders Behind all screens.
+function splitTunnelSegments(verts, sides, EA, EB, pathType) {
+  if (pathType !== 'elbow' || !verts || verts.length < 2) {
+    return { main: verts, startSeg: null, endSeg: null };
+  }
+  const p0 = verts[0], p3 = verts[verts.length - 1];
+  const da = SIDES[sides[0]], db = SIDES[sides[1]];
+  const eA = EA && da ? pushToEdge(p0, da, EA) : p0;
+  const eB = EB && db ? pushToEdge(p3, db, EB) : p3;
+  const hasStart = Math.hypot(eA.x - p0.x, eA.y - p0.y) > 1.5;
+  const hasEnd = Math.hypot(eB.x - p3.x, eB.y - p3.y) > 1.5;
+  if (!hasStart && !hasEnd) {
+    return { main: verts, startSeg: null, endSeg: null };
+  }
+
+  // Trim start/end along the first/last straight run to eA / eB
+  let main = verts.map(p => ({ x: p.x, y: p.y }));
+  let startSeg = null;
+  let endSeg = null;
+
+  if (hasStart) {
+    startSeg = [{ x: p0.x, y: p0.y }, { x: eA.x, y: eA.y }];
+    // Advance main[0] to eA (and collapse if coincident with main[1])
+    main[0] = { x: eA.x, y: eA.y };
+    if (main.length > 2 && Math.hypot(main[0].x - main[1].x, main[0].y - main[1].y) < 1) {
+      main.shift();
+    }
+  }
+
+  if (hasEnd) {
+    endSeg = [{ x: eB.x, y: eB.y }, { x: p3.x, y: p3.y }];
+    const lastIdx = main.length - 1;
+    main[lastIdx] = { x: eB.x, y: eB.y };
+    if (main.length > 2 && Math.hypot(main[lastIdx].x - main[lastIdx - 1].x, main[lastIdx].y - main[lastIdx - 1].y) < 1) {
+      main.pop();
+    }
+  }
+
+  // If the two ends are inside the same frame or overlap so main collapses, keep single front line
+  if (main.length < 2 || (main.length === 2 && Math.hypot(main[0].x - main[1].x, main[0].y - main[1].y) < 1)) {
+    return { main: verts, startSeg: null, endSeg: null, forceFront: true };
+  }
+
+  return { main, startSeg, endSeg, forceFront: false };
+}
+
+// Pure helper: clip segment a->b against axis-aligned box R, returning [u0, u1] in [0,1] or null.
+function segBoxClip(ax, ay, bx, by, R) {
+  const dx = bx - ax, dy = by - ay;
+  let t0 = 0, t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - R.x, (R.x + R.w) - ax, ay - R.y, (R.y + R.h) - ay];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-9) {
+      if (q[i] < 0) return null;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+      else { if (t < t0) return null; if (t < t1) t1 = t; }
+    }
+  }
+  return t1 > t0 ? [t0, t1] : null;
+}
+
+// Pure helper: pick the midpoint of the best visible (unoccluded) inter-frame gap along `pts`.
+// Prevents labels from floating over an unrelated middle frame when a connector tunnels behind it.
+function pickVisibleLabelPoint(pts, frameBoxes) {
+  if (!pts || pts.length < 2) return null;
+  if (!frameBoxes || !frameBoxes.length) {
+    const pm = polyMid(pts);
+    return { x: pm.x, y: pm.y, dir: pm.dir };
+  }
+  const visible = [];
+  let accLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    if (L < 1) continue;
+    const occ = [];
+    for (const R of frameBoxes) {
+      if (!R || R.w <= 0 || R.h <= 0) continue;
+      const hit = segBoxClip(a.x, a.y, b.x, b.y, R);
+      if (hit) occ.push(hit);
+    }
+    occ.sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    for (const iv of occ) {
+      if (!merged.length || iv[0] > merged[merged.length - 1][1]) merged.push([iv[0], iv[1]]);
+      else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv[1]);
+    }
+    let cur = 0;
+    const pushGap = (u0, u1) => {
+      const len = (u1 - u0) * L;
+      if (len >= 8) {
+        const um = (u0 + u1) / 2;
+        visible.push({
+          len,
+          dist: accLen + um * L,
+          x: a.x + (b.x - a.x) * um,
+          y: a.y + (b.y - a.y) * um,
+          dir: { x: b.x - a.x, y: b.y - a.y }
+        });
+      }
+    };
+    for (const iv of merged) {
+      if (iv[0] > cur) pushGap(cur, iv[0]);
+      cur = Math.max(cur, iv[1]);
+    }
+    if (cur < 1) pushGap(cur, 1);
+    accLen += L;
+  }
+  if (!visible.length) {
+    const pm = polyMid(pts);
+    return { x: pm.x, y: pm.y, dir: pm.dir };
+  }
+  let maxLen = 0;
+  for (const g of visible) if (g.len > maxLen) maxLen = g.len;
+  // Among gaps within 12px of the widest gap, pick the one closest to the start (left-to-right reading).
+  const best = visible
+    .filter(g => g.len >= maxLen - 12)
+    .sort((x, y) => x.dist - y.dist)[0];
+  return { x: best.x, y: best.y, dir: best.dir };
+}
+
