@@ -292,3 +292,58 @@ test('RoutingModule: pickVisibleLabelPoint prefers unoccupied straight segment o
   assert.equal(anchor.y, 340);
   assert.ok(anchor.x > 450 && anchor.x < 600);
 });
+
+test('UI StateModel: matchActivePreset detects exact match and custom deviation', () => {
+  const src = fs.readFileSync(path.join(root, 'ui/components/state-model.js'), 'utf8');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(src + '\n;this.__exports = { matchActivePreset, deriveTopbarState };', ctx);
+  const { matchActivePreset } = ctx.__exports;
+
+  const presets = [
+    { id: 'primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 },
+    { id: 'yes', color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }
+  ];
+  assert.equal(matchActivePreset({ color: '#ff9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8, startSide: 'right' }, presets), 'primary');
+  assert.equal(matchActivePreset({ color: '#34C759', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, presets), null);
+});
+
+test('UI StateModel: deriveTopbarState only surfaces Link to... on nested single selection', () => {
+  const src = fs.readFileSync(path.join(root, 'ui/components/state-model.js'), 'utf8');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(src + '\n;this.__exports = { deriveTopbarState };', ctx);
+  const { deriveTopbarState } = ctx.__exports;
+
+  // Normal frame selection -> no Link to... button
+  const normal = deriveTopbarState({ auto: true, nodes: 1, nextFrom: 'Frame 1', isNestedSingle: false });
+  assert.equal(normal.tone, 'ready');
+  assert.equal(normal.actionLabel, '');
+
+  // Nested layer inside a frame -> surfaces Link to...
+  const nested = deriveTopbarState({ auto: true, nodes: 1, nextFrom: 'Button', isNestedSingle: true });
+  assert.equal(nested.tone, 'nested');
+  assert.equal(nested.actionLabel, 'Link to…');
+  assert.equal(nested.actionType, 'arm');
+
+  // Armed -> brand waiting state with Cancel
+  const armed = deriveTopbarState({ auto: true, armed: 'Button', isNestedSingle: true });
+  assert.equal(armed.tone, 'armed');
+  assert.equal(armed.actionLabel, 'Cancel');
+  assert.equal(armed.actionType, 'cancel-arm');
+
+  // Paused -> clear paused state, no action button
+  const paused = deriveTopbarState({ auto: false, isNestedSingle: true });
+  assert.equal(paused.tone, 'paused');
+  assert.equal(paused.actionLabel, '');
+});
+
+test('UI Build: compileTokensCsv emits valid CSS variables from ui/tokens.csv', async () => {
+  const { compileTokensCsv } = await import(path.join(root, 'scripts/build-ui.mjs'));
+  const csv = fs.readFileSync(path.join(root, 'ui/tokens.csv'), 'utf8');
+  const css = compileTokensCsv(csv);
+  assert.ok(css.startsWith(':root {'));
+  assert.ok(css.includes('--fc-bg-panel: var(--figma-color-bg, #2c2c2c);'));
+  assert.ok(css.includes('--fc-ctrl-h: 24px;'));
+  assert.ok(css.includes('--fc-font-weight-section: 600;'));
+});
