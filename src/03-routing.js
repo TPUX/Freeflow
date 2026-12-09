@@ -1146,6 +1146,24 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   };
 }
 
+// Pure helper: extract manual landing-edge offset (along target side `sb`) when dragging/resizing
+// a 3-point L-shape connector (which has no interior bend channel). Returns null for rigid moves.
+function extractLShapeEndOffset(curVerts, expectedMainPts, sb, prevEndOffset, curBox, expBox) {
+  if (!Array.isArray(curVerts) || curVerts.length < 3 || !Array.isArray(expectedMainPts) || expectedMainPts.length !== 3) {
+    return null;
+  }
+  if (curBox && expBox) {
+    const dw = Math.abs(curBox.w - expBox.w), dh = Math.abs(curBox.h - expBox.h);
+    if (dw <= 1 && dh <= 1) return null; // rigid translation -> snap back
+  }
+  const lastCur = curVerts[curVerts.length - 1];
+  const lastExp = expectedMainPts[2];
+  const vertSide = sb === 'left' || sb === 'right';
+  const delta = vertSide ? (lastCur.y - lastExp.y) : (lastCur.x - lastExp.x);
+  if (Math.abs(delta) < 2) return null;
+  return Math.round((Number(prevEndOffset) || 0) + delta);
+}
+
 // Pure helper: closest point on a polyline `pts` to point `P`.
 function nearestPointOnPolyline(pts, P) {
   if (!Array.isArray(pts) || pts.length < 2 || !P) return null;

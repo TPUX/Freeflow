@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 35;   // 35: raise Callout Leader proximity thresholds (36px Condition / 48px Branch) to prevent stubby leaders
+const RENDER_VERSION = 36;   // 36: support manual landing-edge offset (d.endOffset) when dragging 3-point L-shape connectors
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1598,6 +1598,24 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   };
 }
 
+// Pure helper: extract manual landing-edge offset (along target side `sb`) when dragging/resizing
+// a 3-point L-shape connector (which has no interior bend channel). Returns null for rigid moves.
+function extractLShapeEndOffset(curVerts, expectedMainPts, sb, prevEndOffset, curBox, expBox) {
+  if (!Array.isArray(curVerts) || curVerts.length < 3 || !Array.isArray(expectedMainPts) || expectedMainPts.length !== 3) {
+    return null;
+  }
+  if (curBox && expBox) {
+    const dw = Math.abs(curBox.w - expBox.w), dh = Math.abs(curBox.h - expBox.h);
+    if (dw <= 1 && dh <= 1) return null; // rigid translation -> snap back
+  }
+  const lastCur = curVerts[curVerts.length - 1];
+  const lastExp = expectedMainPts[2];
+  const vertSide = sb === 'left' || sb === 'right';
+  const delta = vertSide ? (lastCur.y - lastExp.y) : (lastCur.x - lastExp.x);
+  if (Math.abs(delta) < 2) return null;
+  return Math.round((Number(prevEndOffset) || 0) + delta);
+}
+
 // Pure helper: closest point on a polyline `pts` to point `P`.
 function nearestPointOnPolyline(pts, P) {
   if (!Array.isArray(pts) || pts.length < 2 || !P) return null;
@@ -1830,7 +1848,17 @@ async function draw(v) {
     slotOffset(v.id, a, sides0[0], 'from', cB),
     slotOffset(v.id, b, sides0[1], 'to', cA)
   ]);
-  s._o0 = slotA.off; s._o3 = slotB.off;
+  s._o0 = slotA.off;
+  // Apply optional manual landing-edge offset (from dragging a 3-point L-shape), clamped safely inside target edge
+  let extraEndOff = Number(d.endOffset) || 0;
+  if (extraEndOff) {
+    const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
+    const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
+    const total = Math.max(-maxSpan, Math.min(maxSpan, slotB.off + extraEndOff));
+    s._o3 = total;
+  } else {
+    s._o3 = slotB.off;
+  }
   const others = [];
   const useAvoid = s.routing === 'avoid';
   if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
@@ -3903,6 +3931,7 @@ async function nudgeSide(which, side) {
     d.style = Object.assign({}, d.style);
     d.style[key] = side;
     delete d.bendOffset;
+    delete d.endOffset;
     writeData(c, d);
     await draw(c);
   }
@@ -3936,6 +3965,7 @@ async function restyleSelected(applyColor = false) {
     const nextS = Object.assign(styleOf(settings), { labelStyle: keep || 'chip' });
     if (prevS.startSide !== nextS.startSide || prevS.endSide !== nextS.endSide || prevS.path !== nextS.path) {
       delete d.bendOffset;
+      delete d.endOffset;
     }
     d.style = nextS;
     if (!applyColor) {
@@ -3969,6 +3999,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     delete d.bendOffset;
+    delete d.endOffset;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
@@ -4114,7 +4145,7 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
-        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 4 && Array.isArray(d.mainBox)) {
+        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 3 && Array.isArray(d.mainBox)) {
           const off = parentOffset(v.parent);
           const curBox = { x: off.x + v.x, y: off.y + v.y, w: v.width, h: v.height };
           const expBox = { x: d.mainBox[0], y: d.mainBox[1], w: d.mainBox[2], h: d.mainBox[3] };
@@ -4124,27 +4155,36 @@ async function refreshChanged(full = true) {
           const curVerts = (vn && Array.isArray(vn.vertices))
             ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
             : [];
-          const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
-            ? vn.segments.map(sg => {
-                const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
-                return [
-                  { x: curBox.x + va.x, y: curBox.y + va.y },
-                  { x: curBox.x + vb.x, y: curBox.y + vb.y }
-                ];
-              })
-            : [];
-          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
-          if (nextOff) {
-            d.bendOffset = nextOff;
-            writeData(v, d);
-            await draw(v);
-            continue;
+          if (d.mainPts.length === 3) {
+            const nextEndOff = extractLShapeEndOffset(curVerts, d.mainPts, d.sb, d.endOffset, curBox, expBox);
+            if (nextEndOff !== null) {
+              d.endOffset = nextEndOff;
+              writeData(v, d);
+              await draw(v);
+              continue;
+            }
+          } else {
+            const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
+              ? vn.segments.map(sg => {
+                  const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
+                  return [
+                    { x: curBox.x + va.x, y: curBox.y + va.y },
+                    { x: curBox.x + vb.x, y: curBox.y + vb.y }
+                  ];
+                })
+              : [];
+            const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
+            if (nextOff) {
+              d.bendOffset = nextOff;
+              writeData(v, d);
+              await draw(v);
+              continue;
+            }
           }
-          // Skip redundant redraw if neither bounding box nor segments drifted
+          // Skip redundant redraw if bounding box didn't drift
           if (boxUnchanged && healIds.indexOf(id) === -1) {
-            const vertsDrifted = curSegs.some(([a, b]) =>
-              !d.mainPts.some(p => Math.abs(p.x - a.x) <= 1.5 && Math.abs(p.y - a.y) <= 1.5) &&
-              !d.mainPts.some(p => Math.abs(p.x - b.x) <= 1.5 && Math.abs(p.y - b.y) <= 1.5)
+            const vertsDrifted = curVerts.some(p =>
+              !d.mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
             );
             if (!vertsDrifted) continue;
           }
@@ -4886,7 +4926,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '37';
+const ENGINE_VERSION = '38';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

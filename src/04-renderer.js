@@ -155,7 +155,17 @@ async function draw(v) {
     slotOffset(v.id, a, sides0[0], 'from', cB),
     slotOffset(v.id, b, sides0[1], 'to', cA)
   ]);
-  s._o0 = slotA.off; s._o3 = slotB.off;
+  s._o0 = slotA.off;
+  // Apply optional manual landing-edge offset (from dragging a 3-point L-shape), clamped safely inside target edge
+  let extraEndOff = Number(d.endOffset) || 0;
+  if (extraEndOff) {
+    const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
+    const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
+    const total = Math.max(-maxSpan, Math.min(maxSpan, slotB.off + extraEndOff));
+    s._o3 = total;
+  } else {
+    s._o3 = slotB.off;
+  }
   const others = [];
   const useAvoid = s.routing === 'avoid';
   if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });

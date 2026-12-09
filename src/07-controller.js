@@ -251,6 +251,7 @@ async function nudgeSide(which, side) {
     d.style = Object.assign({}, d.style);
     d.style[key] = side;
     delete d.bendOffset;
+    delete d.endOffset;
     writeData(c, d);
     await draw(c);
   }
@@ -284,6 +285,7 @@ async function restyleSelected(applyColor = false) {
     const nextS = Object.assign(styleOf(settings), { labelStyle: keep || 'chip' });
     if (prevS.startSide !== nextS.startSide || prevS.endSide !== nextS.endSide || prevS.path !== nextS.path) {
       delete d.bendOffset;
+      delete d.endOffset;
     }
     d.style = nextS;
     if (!applyColor) {
@@ -317,6 +319,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     delete d.bendOffset;
+    delete d.endOffset;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
@@ -462,7 +465,7 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
-        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 4 && Array.isArray(d.mainBox)) {
+        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 3 && Array.isArray(d.mainBox)) {
           const off = parentOffset(v.parent);
           const curBox = { x: off.x + v.x, y: off.y + v.y, w: v.width, h: v.height };
           const expBox = { x: d.mainBox[0], y: d.mainBox[1], w: d.mainBox[2], h: d.mainBox[3] };
@@ -472,27 +475,36 @@ async function refreshChanged(full = true) {
           const curVerts = (vn && Array.isArray(vn.vertices))
             ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
             : [];
-          const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
-            ? vn.segments.map(sg => {
-                const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
-                return [
-                  { x: curBox.x + va.x, y: curBox.y + va.y },
-                  { x: curBox.x + vb.x, y: curBox.y + vb.y }
-                ];
-              })
-            : [];
-          const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
-          if (nextOff) {
-            d.bendOffset = nextOff;
-            writeData(v, d);
-            await draw(v);
-            continue;
+          if (d.mainPts.length === 3) {
+            const nextEndOff = extractLShapeEndOffset(curVerts, d.mainPts, d.sb, d.endOffset, curBox, expBox);
+            if (nextEndOff !== null) {
+              d.endOffset = nextEndOff;
+              writeData(v, d);
+              await draw(v);
+              continue;
+            }
+          } else {
+            const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
+              ? vn.segments.map(sg => {
+                  const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
+                  return [
+                    { x: curBox.x + va.x, y: curBox.y + va.y },
+                    { x: curBox.x + vb.x, y: curBox.y + vb.y }
+                  ];
+                })
+              : [];
+            const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
+            if (nextOff) {
+              d.bendOffset = nextOff;
+              writeData(v, d);
+              await draw(v);
+              continue;
+            }
           }
-          // Skip redundant redraw if neither bounding box nor segments drifted
+          // Skip redundant redraw if bounding box didn't drift
           if (boxUnchanged && healIds.indexOf(id) === -1) {
-            const vertsDrifted = curSegs.some(([a, b]) =>
-              !d.mainPts.some(p => Math.abs(p.x - a.x) <= 1.5 && Math.abs(p.y - a.y) <= 1.5) &&
-              !d.mainPts.some(p => Math.abs(p.x - b.x) <= 1.5 && Math.abs(p.y - b.y) <= 1.5)
+            const vertsDrifted = curVerts.some(p =>
+              !d.mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
             );
             if (!vertsDrifted) continue;
           }

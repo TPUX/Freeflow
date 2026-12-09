@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, extractLShapeEndOffset, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor };', ctx);
   return ctx.__exports;
 }
 
@@ -494,6 +494,13 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   const clampedX = applyBendOffset(basePts, { dx: -948, dy: 366 }, ['bottom', 'left'], EA, EB);
   assert.equal(clampedX.length, 5);
   assert.equal(clampedX[2].x, 1271); // >= p0.x (1255) + 16
+
+  // 6. 3-point L-shape (Branch ◆ bottom -> Frame left) resized upward -> extracts manual endOffset along target edge
+  const { extractLShapeEndOffset } = loadRoutingModule();
+  const lExp = [{ x: 1285, y: -2370 }, { x: 1285, y: -1546 }, { x: 1639, y: -1546 }];
+  const lCur = [{ x: 1285, y: -2370 }, { x: 1285, y: -1831 }, { x: 1639, y: -1831 }];
+  const endOff = extractLShapeEndOffset(lCur, lExp, 'left', 0, { x: 1285, y: -2370, w: 354, h: 539 }, { x: 1285, y: -2370, w: 354, h: 824 });
+  assert.equal(endOff, -285);
 });
 
 test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proximity threshold', () => {
