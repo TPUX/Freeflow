@@ -75,7 +75,19 @@
 
 ---
 
-## 4. 来源与验证状态
+## 4. 画布注释规范（Canvas Annotations：Label / Condition / Branch）
+
+画布上的三类连线注释统一收口到 **4px 网格 + 中性炭黑底色（`#1F2124`）+ 5 套语义主色**（彻底消除旧 Toolkit 的 `#ED9E00` / `#EB2F45` 杂色与冷蓝灰 `#1D2529` 偏色）：
+
+| 元素 | 字号 / 行高 / 字重 | 尺寸与间距 | 色彩与描边 | 阴影 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Label（行内标签）** | `12px / 16px` · `Inter Semi Bold (600)` | `padding: 4px 10px`，单行高 `24px`，`radius: 12px`，`maxW: 64–200px` 随缝隙自适应折行 | 填充 `mix(tone, #1F2124, 0.62)`，`1px` `tone` 描边，纯白文字 | 无 |
+| **Condition（IF 判断卡）** | 正文 `14px / 20px` · `Inter Medium (500)`<br>`IF` 徽标 `11px / 14px` · `Inter Semi Bold (600)`（`+4%` 字距） | 固定宽 **`200px`**，`padding: 12px 14px`，`itemSpacing: 8px`，`radius: 12px`；`IF` 徽标高 `20px`（`padding: 0 8px`，`radius: 10px`） | 卡片底 **`#1F2124`** + `1px white 12%` 描边；`IF` 徽标 `tone 20%` 填充 + `1px tone 75%` 描边 + 同色高亮文字 | `y: 4, blur: 16, black 28%` |
+| **Branch（菱形分叉）** | 关联卡片同 Condition | 菱形 **`24 × 24px`**，`cornerRadius: 2`，`2px` 描边；卡片距菱形 `10px` | 继承原连线语义色，菱形底 `#1F2124` + `2px tone` 描边 | 卡片同 Condition |
+
+---
+
+## 5. 来源与验证状态
 
 - **视觉基准**：用户提供的 Figma Desktop UI3 Inspector 实机并排截图（`2026-12-09`）。
 - **主题兼容**：所有色彩 token 均以 Figma 插件主题变量（`--figma-color-*`）为第一来源、暗色精确 HEX 为 fallback，天然兼容 Figma Dark / Light 双主题。

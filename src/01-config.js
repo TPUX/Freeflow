@@ -13,22 +13,25 @@ const BLOCK_FOR_KEY = 'freeflowBlockFor'; // pluginData on a diamond's block sta
 // Label styling — matches the IF decision chip / card in the Tapo Design Toolkit.
 const CHIP_FILL = { r: 0x2E / 255, g: 0x43 / 255, b: 0x6B / 255 };
 const CHIP_STROKE = { r: 0x46 / 255, g: 0x57 / 255, b: 0xA4 / 255 };
-const BLOCK_FILL = { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 };
+const BLOCK_FILL = { r: 0x1F / 255, g: 0x21 / 255, b: 0x24 / 255 };   // neutral dark charcoal (#1F2124) matching Figma canvas & Action Bar
 const WHITE = { r: 1, g: 1, b: 1 };
-// IF statements (block + diamond statements) match the Toolkit Decision Card · 判断卡片
-// (.Annotation/Flow/Decision Card): dark card, white question, colored IF tag.
-// Default tag = the card's Orange 橙色 variant (golden #ED9E00).
-const IF_TAG = '#ED9E00';
-const IF_STROKE = { r: 0xED / 255, g: 0x9E / 255, b: 0 };   // default diamond outline
-// Tag colors per Toolkit variant; any other flow color uses the same 40% fill + solid outline rule.
+// Condition / Branch cards share the exact 5 semantic flow colors (no off-hue #ED9E00 / #EB2F45 drift).
+const IF_TAG = '#FF9500';
+const IF_STROKE = { r: 0xFF / 255, g: 0x95 / 255, b: 0 };
+// Subtle semantic badge: 20% fill + 75% border + high-contrast tinted text on #1F2124.
 function ifTagColors(tone) {
-  const t = (!tone || tone.toUpperCase() === String(DEFAULTS.tone).toUpperCase()) ? IF_TAG : tone.toUpperCase();
-  if (t === '#4657A4') return { fill: { color: CHIP_FILL, opacity: 1 }, stroke: { color: CHIP_STROKE, opacity: 1 } };   // Blue 蓝色
-  if (t === '#9EA3AB') return { fill: { color: WHITE, opacity: 0.24 }, stroke: { color: WHITE, opacity: 0.5 } };       // Grey 灰色
-  const c = hexToRgb(t === '#FF3B30' ? '#EB2F45' : t);                                                                    // Red 红色 → card red
-  return { fill: { color: c, opacity: 0.4 }, stroke: { color: c, opacity: 1 } };
+  const t = (!tone ? IF_TAG : String(tone)).toUpperCase();
+  const c = hexToRgb(t);
+  let text = c;
+  if (t === '#4657A4') text = { r: 0x8F / 255, g: 0xA2 / 255, b: 0xF0 / 255 };
+  else if (t === '#9EA3AB') text = { r: 0xC8 / 255, g: 0xCC / 255, b: 0xD2 / 255 };
+  return {
+    fill: { color: c, opacity: 0.20 },
+    stroke: { color: c, opacity: 0.75 },
+    text
+  };
 }
-const BLOCK_WIDTH = 240;
+const BLOCK_WIDTH = 200;
 // Colors from the Tapo Design Toolkit flow annotations (91.5 Flow connectors) + the IF-chip blue
 // and Freeflow's default grey. A swatch recolors the whole element: line, chip / block tag, diamond.
 const FLOW_COLORS = [
@@ -40,11 +43,11 @@ const FLOW_COLORS = [
 ];
 const DASH = [4, 4];      // Toolkit dotted line
 function mixRgb(a, b, t) { return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }; }
-// Chip colors for a tone: border = the tone, fill = the tone deepened toward the dark card.
+// Chip colors for a tone: border = the tone, fill = the tone deepened toward the neutral dark card (#1F2124).
 function toneColors(tone) {
   if (!tone || tone.toUpperCase() === '#4657A4') return { fill: CHIP_FILL, stroke: CHIP_STROKE };
   const c = hexToRgb(tone);
-  return { fill: mixRgb(c, { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 }, 0.55), stroke: c };
+  return { fill: mixRgb(c, BLOCK_FILL, 0.62), stroke: c };
 }
 function applyTone(lab, tone) {
   const tc = toneColors(tone);
@@ -54,9 +57,11 @@ function applyTone(lab, tone) {
   const chip = isBlock ? inner.findOne(n => n.name === 'Tag') : inner;
   if (!chip) return;
   if (isBlock) {
-    const ic = ifTagColors(tone);   // Toolkit Decision Card tag variants
+    const ic = ifTagColors(tone);
     setPaints(chip, 'fills', [{ type: 'SOLID', color: ic.fill.color, opacity: ic.fill.opacity }]);
     setPaints(chip, 'strokes', [{ type: 'SOLID', color: ic.stroke.color, opacity: ic.stroke.opacity }]);
+    const tagTxt = chip.findOne ? chip.findOne(n => n.type === 'TEXT') : null;
+    if (tagTxt) setPaints(tagTxt, 'fills', [{ type: 'SOLID', color: ic.text }]);
     return;
   }
   setPaints(chip, 'fills', [{ type: 'SOLID', color: tc.fill }]); setPaints(chip, 'strokes', [{ type: 'SOLID', color: tc.stroke }]);
@@ -91,6 +96,6 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 27;   // 27: corner-vertex drag support & monotonic bendOffset clamping (prevents elbow collapse)
+const RENDER_VERSION = 28;   // 28: unified compact canvas annotation tokens (Label 12px, Condition 14px/200px #1F2124, Branch 24px)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

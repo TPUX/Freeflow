@@ -401,6 +401,38 @@ test('Config & Naming: built-in presets order and layer naming formatters', () =
   assert.equal(formatLabelLayerName('diamond', 'Label'), 'Branch');
 });
 
+test('Canvas Annotation Tokens: unified neutral dark #1F2124, 200px Condition card, and exact 5 semantic colors', () => {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
+  const ctx = { figma: {} };
+  vm.createContext(ctx);
+  vm.runInContext(
+    'const INLINE_PLACEHOLDER = "Press Enter to label…";\n' +
+    cfg + '\n' + store +
+    '\n;this.__exports = { BLOCK_FILL, BLOCK_WIDTH, IF_TAG, ifTagColors, toneColors };',
+    ctx
+  );
+  const { BLOCK_FILL, BLOCK_WIDTH, IF_TAG, ifTagColors, toneColors } = ctx.__exports;
+  assert.equal(BLOCK_WIDTH, 200);
+  assert.equal(IF_TAG, '#FF9500');
+  assert.equal(Math.round(BLOCK_FILL.r * 255), 0x1F);
+  assert.equal(Math.round(BLOCK_FILL.g * 255), 0x21);
+  assert.equal(Math.round(BLOCK_FILL.b * 255), 0x24);
+
+  // Red stays exact #FF3B30 (no #EB2F45 drift), with 20% fill / 75% stroke
+  const red = ifTagColors('#FF3B30');
+  assert.equal(red.fill.opacity, 0.20);
+  assert.equal(red.stroke.opacity, 0.75);
+  assert.equal(Math.round(red.text.r * 255), 0xFF);
+  assert.equal(Math.round(red.text.g * 255), 0x3B);
+  assert.equal(Math.round(red.text.b * 255), 0x30);
+
+  // Label chip fill mixes against neutral #1F2124
+  const greenChip = toneColors('#34C759');
+  assert.equal(Math.round(greenChip.stroke.g * 255), 0xC7);
+  assert.ok(greenChip.fill.g > BLOCK_FILL.g && greenChip.fill.g < greenChip.stroke.g);
+});
+
 test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual channel resize without disconnecting split-Z overlays', () => {
   const { applyBendOffset, extractBendOffsetFromEdit, splitTunnelSegments } = loadRoutingModule();
   // Exact geometry from Start -> Frame 2119902225 regression

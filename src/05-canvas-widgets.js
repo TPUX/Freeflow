@@ -500,16 +500,17 @@ async function makeDiamond(c, at) {
   await figma.loadFontAsync(LABEL_FONT);
   await figma.loadFontAsync(LABEL_BOLD);
 
-  // Same shape as the Toolkit's flow decision diamond (91.5 Flow connectors): a 20×20
-  // sharp-cornered diamond, dark fill, 2px border.
-  const DS = 20, DH = DS / 2;
+  // Unified 24×24 branch diamond with subtle 2px corner radius, inheriting the connector's semantic color.
+  const DS = 24, DH = DS / 2;
+  const inheritTone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
   const dia = figma.createVector();
   dia.name = 'Branch ◆';
-  dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 10 0 L 0 10 L 10 20 L 20 10 L 10 0 Z' }];
+  dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 12 0 L 0 12 L 12 24 L 24 12 L 12 0 Z' }];
+  dia.cornerRadius = 2;
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
-  dia.strokes = [{ type: 'SOLID', color: IF_STROKE }];
+  dia.strokes = [{ type: 'SOLID', color: hexToRgb(inheritTone) }];
   dia.strokeWeight = 2;
-  dia.strokeJoin = 'MITER';
+  dia.strokeJoin = 'ROUND';
   parent.appendChild(dia);
   dia.x = Math.round(P.x - off.x - DH);
   dia.y = Math.round(P.y - off.y - DH);
@@ -522,12 +523,13 @@ async function makeDiamond(c, at) {
   const blk = figma.group([inner], parent);
   blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
+  applyTone(blk, inheritTone);
   // Diamond points: left = in, top = block statement, right = main out, bottom = branches.
   blk.x = Math.round(dia.x + DH - blk.width / 2);
-  blk.y = Math.round(dia.y - 12 - blk.height);
+  blk.y = Math.round(dia.y - 10 - blk.height);
   spd(blk, BLOCK_FOR_KEY, dia.id);
   diamondBlockIds.add(blk.id);
-  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim() }));
+  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim(), tone: inheritTone }));
   diamondIds.add(dia.id);
   lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
 
@@ -723,8 +725,8 @@ async function placeDiamondBlock(dia, mode) {
   if (info.blockPos === mode && info.placed) return;   // leave a block the user has nudged alone
   const h = dia.width / 2;
   if (blk.parent !== dia.parent) dia.parent.appendChild(blk);
-  if (mode === 'left') { blk.x = Math.round(dia.x - 12 - blk.width); blk.y = Math.round(dia.y + h - blk.height - 16); }
-  else { blk.x = Math.round(dia.x + h - blk.width / 2); blk.y = Math.round(dia.y - 12 - blk.height); }
+  if (mode === 'left') { blk.x = Math.round(dia.x - 10 - blk.width); blk.y = Math.round(dia.y + h - blk.height - 16); }
+  else { blk.x = Math.round(dia.x + h - blk.width / 2); blk.y = Math.round(dia.y - 10 - blk.height); }
   spd(blk, 'h', String(blk.height));   // placed for this height; later growth goes up
   info.blockPos = mode; info.placed = true;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));

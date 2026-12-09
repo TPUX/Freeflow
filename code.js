@@ -17,22 +17,25 @@ const BLOCK_FOR_KEY = 'freeflowBlockFor'; // pluginData on a diamond's block sta
 // Label styling — matches the IF decision chip / card in the Tapo Design Toolkit.
 const CHIP_FILL = { r: 0x2E / 255, g: 0x43 / 255, b: 0x6B / 255 };
 const CHIP_STROKE = { r: 0x46 / 255, g: 0x57 / 255, b: 0xA4 / 255 };
-const BLOCK_FILL = { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 };
+const BLOCK_FILL = { r: 0x1F / 255, g: 0x21 / 255, b: 0x24 / 255 };   // neutral dark charcoal (#1F2124) matching Figma canvas & Action Bar
 const WHITE = { r: 1, g: 1, b: 1 };
-// IF statements (block + diamond statements) match the Toolkit Decision Card · 判断卡片
-// (.Annotation/Flow/Decision Card): dark card, white question, colored IF tag.
-// Default tag = the card's Orange 橙色 variant (golden #ED9E00).
-const IF_TAG = '#ED9E00';
-const IF_STROKE = { r: 0xED / 255, g: 0x9E / 255, b: 0 };   // default diamond outline
-// Tag colors per Toolkit variant; any other flow color uses the same 40% fill + solid outline rule.
+// Condition / Branch cards share the exact 5 semantic flow colors (no off-hue #ED9E00 / #EB2F45 drift).
+const IF_TAG = '#FF9500';
+const IF_STROKE = { r: 0xFF / 255, g: 0x95 / 255, b: 0 };
+// Subtle semantic badge: 20% fill + 75% border + high-contrast tinted text on #1F2124.
 function ifTagColors(tone) {
-  const t = (!tone || tone.toUpperCase() === String(DEFAULTS.tone).toUpperCase()) ? IF_TAG : tone.toUpperCase();
-  if (t === '#4657A4') return { fill: { color: CHIP_FILL, opacity: 1 }, stroke: { color: CHIP_STROKE, opacity: 1 } };   // Blue 蓝色
-  if (t === '#9EA3AB') return { fill: { color: WHITE, opacity: 0.24 }, stroke: { color: WHITE, opacity: 0.5 } };       // Grey 灰色
-  const c = hexToRgb(t === '#FF3B30' ? '#EB2F45' : t);                                                                    // Red 红色 → card red
-  return { fill: { color: c, opacity: 0.4 }, stroke: { color: c, opacity: 1 } };
+  const t = (!tone ? IF_TAG : String(tone)).toUpperCase();
+  const c = hexToRgb(t);
+  let text = c;
+  if (t === '#4657A4') text = { r: 0x8F / 255, g: 0xA2 / 255, b: 0xF0 / 255 };
+  else if (t === '#9EA3AB') text = { r: 0xC8 / 255, g: 0xCC / 255, b: 0xD2 / 255 };
+  return {
+    fill: { color: c, opacity: 0.20 },
+    stroke: { color: c, opacity: 0.75 },
+    text
+  };
 }
-const BLOCK_WIDTH = 240;
+const BLOCK_WIDTH = 200;
 // Colors from the Tapo Design Toolkit flow annotations (91.5 Flow connectors) + the IF-chip blue
 // and Freeflow's default grey. A swatch recolors the whole element: line, chip / block tag, diamond.
 const FLOW_COLORS = [
@@ -44,11 +47,11 @@ const FLOW_COLORS = [
 ];
 const DASH = [4, 4];      // Toolkit dotted line
 function mixRgb(a, b, t) { return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }; }
-// Chip colors for a tone: border = the tone, fill = the tone deepened toward the dark card.
+// Chip colors for a tone: border = the tone, fill = the tone deepened toward the neutral dark card (#1F2124).
 function toneColors(tone) {
   if (!tone || tone.toUpperCase() === '#4657A4') return { fill: CHIP_FILL, stroke: CHIP_STROKE };
   const c = hexToRgb(tone);
-  return { fill: mixRgb(c, { r: 0x1D / 255, g: 0x25 / 255, b: 0x29 / 255 }, 0.55), stroke: c };
+  return { fill: mixRgb(c, BLOCK_FILL, 0.62), stroke: c };
 }
 function applyTone(lab, tone) {
   const tc = toneColors(tone);
@@ -58,9 +61,11 @@ function applyTone(lab, tone) {
   const chip = isBlock ? inner.findOne(n => n.name === 'Tag') : inner;
   if (!chip) return;
   if (isBlock) {
-    const ic = ifTagColors(tone);   // Toolkit Decision Card tag variants
+    const ic = ifTagColors(tone);
     setPaints(chip, 'fills', [{ type: 'SOLID', color: ic.fill.color, opacity: ic.fill.opacity }]);
     setPaints(chip, 'strokes', [{ type: 'SOLID', color: ic.stroke.color, opacity: ic.stroke.opacity }]);
+    const tagTxt = chip.findOne ? chip.findOne(n => n.type === 'TEXT') : null;
+    if (tagTxt) setPaints(tagTxt, 'fills', [{ type: 'SOLID', color: ic.text }]);
     return;
   }
   setPaints(chip, 'fills', [{ type: 'SOLID', color: tc.fill }]); setPaints(chip, 'strokes', [{ type: 'SOLID', color: tc.stroke }]);
@@ -95,7 +100,7 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 27;   // 27: corner-vertex drag support & monotonic bendOffset clamping (prevents elbow collapse)
+const RENDER_VERSION = 28;   // 28: unified compact canvas annotation tokens (Label 12px, Condition 14px/200px #1F2124, Branch 24px)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -2206,63 +2211,98 @@ function buildChip() {
   return lab;
 }
 
-// Block: dark decision card — IF tag + the label as the question.
+// Block: compact neutral dark decision card (200px) — semantic IF badge + 14px/20px Medium question.
 function buildBlock() {
   const lab = figma.createFrame();
   lab.name = 'Label · Block';
   lab.layoutMode = 'VERTICAL';
-  lab.resize(BLOCK_WIDTH, 80);              // resize first — it resets sizing modes
-  lab.counterAxisSizingMode = 'FIXED';      // fixed width
+  lab.resize(BLOCK_WIDTH, 68);              // resize first — it resets sizing modes
+  lab.counterAxisSizingMode = 'FIXED';      // fixed width (200px fits inter-frame gaps cleanly)
   lab.primaryAxisSizingMode = 'AUTO';       // height hugs the question
   lab.counterAxisAlignItems = 'MIN';
-  lab.paddingLeft = lab.paddingRight = 20;
-  lab.paddingTop = lab.paddingBottom = 16;
-  lab.itemSpacing = 10;
-  lab.cornerRadius = 16;
+  lab.paddingLeft = lab.paddingRight = 14;
+  lab.paddingTop = lab.paddingBottom = 12;
+  lab.itemSpacing = 8;
+  lab.cornerRadius = 12;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
   lab.strokeWeight = 1;
-  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.28 }, offset: { x: 0, y: 4 }, radius: 16, spread: 0, visible: true, blendMode: 'NORMAL' }];
   const tag = buildChip();
   tag.name = 'Tag';
   tag.counterAxisSizingMode = 'FIXED';
-  tag.resize(34, 24);
+  tag.resize(30, 20);
   tag.primaryAxisSizingMode = 'AUTO';
+  tag.paddingLeft = tag.paddingRight = 8;
   tag.paddingTop = tag.paddingBottom = 0;
-  tag.cornerRadius = 12;
+  tag.cornerRadius = 10;
   const tagText = tag.findOne(n => n.type === 'TEXT');
   tagText.name = 'Tag text';
-  tagText.fontName = LABEL_FONT;
-  tagText.fontSize = 13;
+  tagText.fontName = LABEL_BOLD;
+  tagText.fontSize = 11;
+  tagText.lineHeight = { unit: 'PIXELS', value: 14 };
+  tagText.letterSpacing = { unit: 'PERCENT', value: 4 };
   tagText.characters = 'IF';
   lab.appendChild(tag);
   const t = figma.createText();
   t.name = 'Label text';
-  t.fontName = LABEL_BOLD;
-  t.fontSize = 17;
-  t.lineHeight = { unit: 'PERCENT', value: 125 };
+  t.fontName = LABEL_FONT;
+  t.fontSize = 14;
+  t.lineHeight = { unit: 'PIXELS', value: 20 };
   t.fills = [{ type: 'SOLID', color: WHITE }];
   t.textAutoResize = 'HEIGHT';
-  t.resize(BLOCK_WIDTH - 40, Math.max(1, t.height));   // give it a width before it fills the card
+  t.resize(BLOCK_WIDTH - 28, Math.max(20, t.height));   // give it a width before it fills the card
   lab.appendChild(t);
   t.layoutSizingHorizontal = 'FILL';
   applyTone(lab, '');   // default IF tag
   return lab;
 }
-// Bring any earlier IF block (older Freeflow dark card, or the yellow card) to the Toolkit Decision Card spec.
+// Bring any earlier IF block up to the unified compact neutral-dark Condition Card spec.
 function styleIfBlock(lab, tone) {
   const inner = lab && lab.type === 'GROUP' ? lab.children[0] : lab;
   if (!inner || inner.type !== 'FRAME') return;
+  if (Math.abs(inner.width - BLOCK_WIDTH) > 1) {
+    inner.resize(BLOCK_WIDTH, Math.max(40, inner.height));
+    inner.counterAxisSizingMode = 'FIXED';
+    inner.primaryAxisSizingMode = 'AUTO';
+  }
+  setNum(inner, 'paddingLeft', 14);
+  setNum(inner, 'paddingRight', 14);
+  setNum(inner, 'paddingTop', 12);
+  setNum(inner, 'paddingBottom', 12);
+  setNum(inner, 'itemSpacing', 8);
   setPaints(inner, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]);
   setPaints(inner, 'strokes', [{ type: 'SOLID', color: WHITE, opacity: 0.12 }]);
   setNum(inner, 'strokeWeight', 1);
-  setNum(inner, 'cornerRadius', 16);
-  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 0 }, radius: 32, spread: 0, visible: true, blendMode: 'NORMAL' }]);
+  setNum(inner, 'cornerRadius', 12);
+  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.28 }, offset: { x: 0, y: 4 }, radius: 16, spread: 0, visible: true, blendMode: 'NORMAL' }]);
   const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
-  if (t) { try { setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE }]); if (t.fontSize !== 17) t.fontSize = 17; } catch (e) { /* font not loaded */ } }
+  if (t) {
+    try {
+      setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE }]);
+      t.fontName = LABEL_FONT;
+      if (t.fontSize !== 14) t.fontSize = 14;
+      t.lineHeight = { unit: 'PIXELS', value: 20 };
+      t.layoutSizingHorizontal = 'FILL';
+    } catch (e) { /* font not loaded */ }
+  }
   const tag = inner.findOne(n => n.name === 'Tag');
-  if (tag) { setNum(tag, 'cornerRadius', 12); if (tag.height !== 24) { tag.paddingTop = tag.paddingBottom = 0; tag.counterAxisSizingMode = 'FIXED'; tag.resize(tag.width, 24); tag.primaryAxisSizingMode = 'AUTO'; } }
+  if (tag) {
+    setNum(tag, 'cornerRadius', 10);
+    setNum(tag, 'paddingLeft', 8);
+    setNum(tag, 'paddingRight', 8);
+    if (tag.height !== 20) { tag.paddingTop = tag.paddingBottom = 0; tag.counterAxisSizingMode = 'FIXED'; tag.resize(tag.width, 20); tag.primaryAxisSizingMode = 'AUTO'; }
+    const tagTxt = tag.findOne(n => n.type === 'TEXT');
+    if (tagTxt) {
+      try {
+        tagTxt.fontName = LABEL_BOLD;
+        if (tagTxt.fontSize !== 11) tagTxt.fontSize = 11;
+        tagTxt.lineHeight = { unit: 'PIXELS', value: 14 };
+        tagTxt.letterSpacing = { unit: 'PERCENT', value: 4 };
+      } catch (e) { /* font not loaded */ }
+    }
+  }
   if (tone !== undefined) applyTone(lab, tone);
 }
 
@@ -2769,16 +2809,17 @@ async function makeDiamond(c, at) {
   await figma.loadFontAsync(LABEL_FONT);
   await figma.loadFontAsync(LABEL_BOLD);
 
-  // Same shape as the Toolkit's flow decision diamond (91.5 Flow connectors): a 20×20
-  // sharp-cornered diamond, dark fill, 2px border.
-  const DS = 20, DH = DS / 2;
+  // Unified 24×24 branch diamond with subtle 2px corner radius, inheriting the connector's semantic color.
+  const DS = 24, DH = DS / 2;
+  const inheritTone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
   const dia = figma.createVector();
   dia.name = 'Branch ◆';
-  dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 10 0 L 0 10 L 10 20 L 20 10 L 10 0 Z' }];
+  dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 12 0 L 0 12 L 12 24 L 24 12 L 12 0 Z' }];
+  dia.cornerRadius = 2;
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
-  dia.strokes = [{ type: 'SOLID', color: IF_STROKE }];
+  dia.strokes = [{ type: 'SOLID', color: hexToRgb(inheritTone) }];
   dia.strokeWeight = 2;
-  dia.strokeJoin = 'MITER';
+  dia.strokeJoin = 'ROUND';
   parent.appendChild(dia);
   dia.x = Math.round(P.x - off.x - DH);
   dia.y = Math.round(P.y - off.y - DH);
@@ -2791,12 +2832,13 @@ async function makeDiamond(c, at) {
   const blk = figma.group([inner], parent);
   blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
+  applyTone(blk, inheritTone);
   // Diamond points: left = in, top = block statement, right = main out, bottom = branches.
   blk.x = Math.round(dia.x + DH - blk.width / 2);
-  blk.y = Math.round(dia.y - 12 - blk.height);
+  blk.y = Math.round(dia.y - 10 - blk.height);
   spd(blk, BLOCK_FOR_KEY, dia.id);
   diamondBlockIds.add(blk.id);
-  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim() }));
+  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim(), tone: inheritTone }));
   diamondIds.add(dia.id);
   lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
 
@@ -2992,8 +3034,8 @@ async function placeDiamondBlock(dia, mode) {
   if (info.blockPos === mode && info.placed) return;   // leave a block the user has nudged alone
   const h = dia.width / 2;
   if (blk.parent !== dia.parent) dia.parent.appendChild(blk);
-  if (mode === 'left') { blk.x = Math.round(dia.x - 12 - blk.width); blk.y = Math.round(dia.y + h - blk.height - 16); }
-  else { blk.x = Math.round(dia.x + h - blk.width / 2); blk.y = Math.round(dia.y - 12 - blk.height); }
+  if (mode === 'left') { blk.x = Math.round(dia.x - 10 - blk.width); blk.y = Math.round(dia.y + h - blk.height - 16); }
+  else { blk.x = Math.round(dia.x + h - blk.width / 2); blk.y = Math.round(dia.y - 10 - blk.height); }
   spd(blk, 'h', String(blk.height));   // placed for this height; later growth goes up
   info.blockPos = mode; info.placed = true;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));
@@ -4387,7 +4429,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '29';
+const ENGINE_VERSION = '30';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
