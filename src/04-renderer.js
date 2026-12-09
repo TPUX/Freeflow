@@ -510,7 +510,12 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   }
   if (placeAt && want === 'chip' && pts) d.labelT = tOfPoint(pts, placeAt);
 
-  const text = String(d.label || '').trim();
+  let text = String(d.label || '').trim();
+  if (!text && diamondIds.has(d.from)) {
+    text = d.branchDefaultLabel || 'Yes';
+    d.label = text;
+    delete d.labelSynced;
+  }
   if (!text) {
     if (lab) { labelIds.delete(lab.id); lab.remove(); }
     if (d.leaderId) { const ld = await figma.getNodeByIdAsync(d.leaderId); if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); } delete d.leaderId; }

@@ -143,13 +143,27 @@ async function connect(a, b) {
   }
   const data = { from: a.id, to: b.id, style: styleOf(settings) };
   if (pendingLabel.trim()) { data.label = pendingLabel.trim(); pendingLabel = ''; }
+  const fromDiamond = isDiamond(a);
+  if (fromDiamond && !data.label) {
+    const existingOuts = await diamondOuts(a);
+    const existingLabels = existingOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
+    const bp = pickNextBranchLabel(existingLabels);
+    data.label = bp.text;
+    data.branchDefaultLabel = bp.text;
+    data.style = Object.assign({}, data.style, {
+      color: bp.color,
+      tone: bp.color,
+      dashed: bp.dashed,
+      startCap: 'NONE'
+    });
+  }
   writeData(v, data);
   try { v.setRelaunchData({ open: 'Restyle or relabel this connector' }); } catch (e) { /* ignore */ }
   connectorIds.add(v.id);
   await draw(v);
   lastConnectorId = v.id;
-  if (isDiamond(a)) await assignDiamondSides(a);   // routes it out of the right free point
-  if (!FREEFLOW_API && !data.label) {
+  if (fromDiamond) await assignDiamondSides(a);   // routes it out of the right free point
+  if (!FREEFLOW_API && !data.label && !fromDiamond) {
     await labelSession.begin(v.id);
   }
   return v;
@@ -288,7 +302,8 @@ async function setLabel(text) {
   const cons = await selectedConnectors();
   for (const c of cons) {
     const d = readData(c); if (!d) continue;
-    d.label = text;
+    const cleaned = String(text || '').trim();
+    d.label = (!cleaned && diamondIds.has(d.from)) ? (d.branchDefaultLabel || 'Yes') : text;
     delete d.labelSynced;   // the panel wins over any canvas edit
     writeData(c, d);
     await draw(c);
@@ -756,6 +771,33 @@ async function onSelectionChange(snapshot) {
         settings = Object.assign({}, DEFAULTS, settings, patch, { auto: autoConnect, mode: 'chain' });
         figma.clientStorage.setAsync('settings', settings).catch(() => {});
         try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.branchLabel) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd) {
+        const bp = findBranchLabelPreset(choice.branchLabel);
+        cd.label = bp ? bp.text : String(choice.branchLabel);
+        cd.branchDefaultLabel = cd.label;
+        delete cd.labelSynced;
+        delete cd.isPlaceholder;
+        if (bp) {
+          cd.style = Object.assign({}, DEFAULTS, cd.style, {
+            color: bp.color,
+            tone: bp.color,
+            dashed: bp.dashed
+          });
+        }
+        writeData(conn, cd);
         await draw(conn);
         tipOpenMenu = null;
         await showTip(conn, false);

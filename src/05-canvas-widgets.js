@@ -252,7 +252,7 @@ function tbVerticalMenu(parent, items, breaks) {
   return { bg, xs, ys, w: totalW, h: totalH, items, vertical: true, alignRight: true };
 }
 
-function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) {
+function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu, isBranchOut, curLabel) {
   if (menu === 'preset') {
     const pItems = (presets || []).map(p => tbActionBtn(parent, {
       name: p.name,
@@ -271,13 +271,27 @@ function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, m
     return tbLayout(parent, cItems, [FLOW_COLORS.length]);
   }
   if (menu === 'type') {
-    const tItems = [
+    const tItems = [];
+    const breaks = [];
+    if (isBranchOut) {
+      const curLow = String(curLabel || '').trim().toLowerCase();
+      BRANCH_LABEL_PRESETS.forEach(bp => {
+        tItems.push(tbActionBtn(parent, {
+          name: bp.text,
+          label: bp.text,
+          lineHex: bp.color,
+          dashed: !!bp.dashed,
+          active: curLow === bp.text.toLowerCase()
+        }, { c: c.id, branchLabel: bp.text }));
+      });
+      breaks.push(tItems.length);
+    }
+    tItems.push(
       tbActionBtn(parent, { name: 'Label', label: LABEL_TYPE_NAMES.chip, active: current === 'chip' }, { c: c.id, style: 'chip' }),
       tbActionBtn(parent, { name: 'Condition', label: LABEL_TYPE_NAMES.block, active: current === 'block' }, { c: c.id, style: 'block' }),
       tbActionBtn(parent, { name: 'Branch', label: LABEL_TYPE_NAMES.diamond, active: false }, { c: c.id, style: 'diamond' })
-    ];
-    const breaks = [];
-    if (hasLabel) {
+    );
+    if (hasLabel && !isBranchOut) {
       breaks.push(tItems.length);
       tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
     }
@@ -324,7 +338,7 @@ async function toggleTipMenuFast(c, nextMenu) {
         const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
         const activePreset = matchConnectorPreset(st, presets);
         const parent = primary.bg.parent;
-        const sub = buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, nextMenu);
+        const sub = buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, nextMenu, diamondIds.has(d.from), d.label || '');
         if (sub) {
           bars.push(sub);
           tipSubNodes = [sub.bg].concat(sub.items);
@@ -371,7 +385,7 @@ async function showTipInner(c, keepMenu) {
   const st = Object.assign({}, DEFAULTS, d.style);
   const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
   const activePreset = matchConnectorPreset(st, presets);
-  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '');
+  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '') + '|' + (diamondIds.has(d.from) ? (d.label || '') : '');
   if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
   await removeTip(false);
   tipOpenMenu = menu;
@@ -380,7 +394,7 @@ async function showTipInner(c, keepMenu) {
   const bars = [];
 
   // Optional secondary Popover bar rendered cleanly ABOVE the primary single-row Action Bar
-  const sub = menu ? buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) : null;
+  const sub = menu ? buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu, diamondIds.has(d.from), d.label || '') : null;
   if (sub) {
     bars.push(sub);
     tipSubNodes = [sub.bg].concat(sub.items);
@@ -629,8 +643,20 @@ async function makeDiamond(c, at) {
     const crosses = od.pts && od.pts.length > 1 && distToLine(od.pts, P) <= 6;
     if (od.from !== fromId && !crosses) continue;
     if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) break;   // no free point left
+    const curOuts = await diamondOuts(dia);
+    const existingLabels = curOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
     od.from = dia.id;
-    od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
+    const stylePatch = { path: 'elbow', startSide: 'bottom', startCap: 'NONE' };
+    if (!String(od.label || '').trim()) {
+      const bp = pickNextBranchLabel(existingLabels);
+      od.label = bp.text;
+      od.branchDefaultLabel = bp.text;
+      delete od.labelSynced;
+      stylePatch.color = bp.color;
+      stylePatch.tone = bp.color;
+      stylePatch.dashed = bp.dashed;
+    }
+    od.style = Object.assign({}, DEFAULTS, od.style, stylePatch);
     const ob = await figma.getNodeByIdAsync(od.to);
     o.name = formatConnectorName(dia, alive(ob) ? ob : '');
     writeData(o, od);
@@ -881,8 +907,20 @@ async function linkToDiamond(dia, c) {
   const d = readData(c);
   if (!d || d.from === dia.id || d.to === dia.id) return false;
   if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) { notifyFull(); return false; }
+  const curOuts = await diamondOuts(dia);
+  const existingLabels = curOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
   d.from = dia.id;
-  d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
+  const stylePatch = { path: 'elbow', startSide: 'bottom', startCap: 'NONE' };
+  if (!String(d.label || '').trim()) {
+    const bp = pickNextBranchLabel(existingLabels);
+    d.label = bp.text;
+    d.branchDefaultLabel = bp.text;
+    delete d.labelSynced;
+    stylePatch.color = bp.color;
+    stylePatch.tone = bp.color;
+    stylePatch.dashed = bp.dashed;
+  }
+  d.style = Object.assign({}, DEFAULTS, d.style, stylePatch);   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
   c.name = formatConnectorName(dia, alive(b) ? b : '');
   writeData(c, d);
@@ -899,7 +937,7 @@ function tipChoice(n) {
     if (isTip(p)) {
       try {
         const td = JSON.parse(gpd(p, TIP_KEY));
-        if (td.toggleMenu || td.presetId || td.removeLabel || td.style || td.color || td.pos || td.dashed !== undefined) return td;
+        if (td.toggleMenu || td.presetId || td.branchLabel || td.removeLabel || td.style || td.color || td.pos || td.dashed !== undefined) return td;
       } catch (e) { return null; }
     }
     p = p.parent;

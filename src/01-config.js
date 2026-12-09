@@ -102,6 +102,32 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 32;   // 32: iOS squircle cornerSmoothing (0.6) on Condition/Branch cards & IF badge + sync existing Branch cards
+// Mandatory quick-fill presets for connectors originating from a Branch ◆ diamond
+const BRANCH_LABEL_PRESETS = [
+  { text: 'Yes', color: '#34C759', dashed: false },
+  { text: 'No', color: '#FF3B30', dashed: true },
+  { text: 'Else', color: '#FF9500', dashed: true },
+  { text: 'Success', color: '#34C759', dashed: false },
+  { text: 'Failed', color: '#FF3B30', dashed: true },
+  { text: 'Empty', color: '#FF9500', dashed: true },
+  { text: 'Timeout', color: '#FF3B30', dashed: true }
+];
+function findBranchLabelPreset(text) {
+  const key = String(text || '').trim().toLowerCase();
+  if (!key) return null;
+  for (let i = 0; i < BRANCH_LABEL_PRESETS.length; i++) {
+    if (BRANCH_LABEL_PRESETS[i].text.toLowerCase() === key) return BRANCH_LABEL_PRESETS[i];
+  }
+  return null;
+}
+function pickNextBranchLabel(existingLabels) {
+  const used = new Set((existingLabels || []).map(s => String(s || '').trim().toLowerCase()).filter(Boolean));
+  const defaults = BRANCH_LABEL_PRESETS.slice(0, 3); // Yes -> No -> Else
+  for (let i = 0; i < defaults.length; i++) {
+    if (!used.has(defaults[i].text.toLowerCase())) return defaults[i];
+  }
+  return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
+}
+const RENDER_VERSION = 33;   // 33: mandatory Branch outgoing labels (Yes/No/Else) & semantic Quick Fill menu
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

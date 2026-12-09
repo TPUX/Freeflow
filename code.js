@@ -106,7 +106,33 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 32;   // 32: iOS squircle cornerSmoothing (0.6) on Condition/Branch cards & IF badge + sync existing Branch cards
+// Mandatory quick-fill presets for connectors originating from a Branch ◆ diamond
+const BRANCH_LABEL_PRESETS = [
+  { text: 'Yes', color: '#34C759', dashed: false },
+  { text: 'No', color: '#FF3B30', dashed: true },
+  { text: 'Else', color: '#FF9500', dashed: true },
+  { text: 'Success', color: '#34C759', dashed: false },
+  { text: 'Failed', color: '#FF3B30', dashed: true },
+  { text: 'Empty', color: '#FF9500', dashed: true },
+  { text: 'Timeout', color: '#FF3B30', dashed: true }
+];
+function findBranchLabelPreset(text) {
+  const key = String(text || '').trim().toLowerCase();
+  if (!key) return null;
+  for (let i = 0; i < BRANCH_LABEL_PRESETS.length; i++) {
+    if (BRANCH_LABEL_PRESETS[i].text.toLowerCase() === key) return BRANCH_LABEL_PRESETS[i];
+  }
+  return null;
+}
+function pickNextBranchLabel(existingLabels) {
+  const used = new Set((existingLabels || []).map(s => String(s || '').trim().toLowerCase()).filter(Boolean));
+  const defaults = BRANCH_LABEL_PRESETS.slice(0, 3); // Yes -> No -> Else
+  for (let i = 0; i < defaults.length; i++) {
+    if (!used.has(defaults[i].text.toLowerCase())) return defaults[i];
+  }
+  return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
+}
+const RENDER_VERSION = 33;   // 33: mandatory Branch outgoing labels (Yes/No/Else) & semantic Quick Fill menu
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -2141,7 +2167,12 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   }
   if (placeAt && want === 'chip' && pts) d.labelT = tOfPoint(pts, placeAt);
 
-  const text = String(d.label || '').trim();
+  let text = String(d.label || '').trim();
+  if (!text && diamondIds.has(d.from)) {
+    text = d.branchDefaultLabel || 'Yes';
+    d.label = text;
+    delete d.labelSynced;
+  }
   if (!text) {
     if (lab) { labelIds.delete(lab.id); lab.remove(); }
     if (d.leaderId) { const ld = await figma.getNodeByIdAsync(d.leaderId); if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); } delete d.leaderId; }
@@ -2747,7 +2778,7 @@ function tbVerticalMenu(parent, items, breaks) {
   return { bg, xs, ys, w: totalW, h: totalH, items, vertical: true, alignRight: true };
 }
 
-function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) {
+function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu, isBranchOut, curLabel) {
   if (menu === 'preset') {
     const pItems = (presets || []).map(p => tbActionBtn(parent, {
       name: p.name,
@@ -2766,13 +2797,27 @@ function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, m
     return tbLayout(parent, cItems, [FLOW_COLORS.length]);
   }
   if (menu === 'type') {
-    const tItems = [
+    const tItems = [];
+    const breaks = [];
+    if (isBranchOut) {
+      const curLow = String(curLabel || '').trim().toLowerCase();
+      BRANCH_LABEL_PRESETS.forEach(bp => {
+        tItems.push(tbActionBtn(parent, {
+          name: bp.text,
+          label: bp.text,
+          lineHex: bp.color,
+          dashed: !!bp.dashed,
+          active: curLow === bp.text.toLowerCase()
+        }, { c: c.id, branchLabel: bp.text }));
+      });
+      breaks.push(tItems.length);
+    }
+    tItems.push(
       tbActionBtn(parent, { name: 'Label', label: LABEL_TYPE_NAMES.chip, active: current === 'chip' }, { c: c.id, style: 'chip' }),
       tbActionBtn(parent, { name: 'Condition', label: LABEL_TYPE_NAMES.block, active: current === 'block' }, { c: c.id, style: 'block' }),
       tbActionBtn(parent, { name: 'Branch', label: LABEL_TYPE_NAMES.diamond, active: false }, { c: c.id, style: 'diamond' })
-    ];
-    const breaks = [];
-    if (hasLabel) {
+    );
+    if (hasLabel && !isBranchOut) {
       breaks.push(tItems.length);
       tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
     }
@@ -2819,7 +2864,7 @@ async function toggleTipMenuFast(c, nextMenu) {
         const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
         const activePreset = matchConnectorPreset(st, presets);
         const parent = primary.bg.parent;
-        const sub = buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, nextMenu);
+        const sub = buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, nextMenu, diamondIds.has(d.from), d.label || '');
         if (sub) {
           bars.push(sub);
           tipSubNodes = [sub.bg].concat(sub.items);
@@ -2866,7 +2911,7 @@ async function showTipInner(c, keepMenu) {
   const st = Object.assign({}, DEFAULTS, d.style);
   const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
   const activePreset = matchConnectorPreset(st, presets);
-  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '');
+  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '') + '|' + (diamondIds.has(d.from) ? (d.label || '') : '');
   if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
   await removeTip(false);
   tipOpenMenu = menu;
@@ -2875,7 +2920,7 @@ async function showTipInner(c, keepMenu) {
   const bars = [];
 
   // Optional secondary Popover bar rendered cleanly ABOVE the primary single-row Action Bar
-  const sub = menu ? buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) : null;
+  const sub = menu ? buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu, diamondIds.has(d.from), d.label || '') : null;
   if (sub) {
     bars.push(sub);
     tipSubNodes = [sub.bg].concat(sub.items);
@@ -3124,8 +3169,20 @@ async function makeDiamond(c, at) {
     const crosses = od.pts && od.pts.length > 1 && distToLine(od.pts, P) <= 6;
     if (od.from !== fromId && !crosses) continue;
     if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) break;   // no free point left
+    const curOuts = await diamondOuts(dia);
+    const existingLabels = curOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
     od.from = dia.id;
-    od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
+    const stylePatch = { path: 'elbow', startSide: 'bottom', startCap: 'NONE' };
+    if (!String(od.label || '').trim()) {
+      const bp = pickNextBranchLabel(existingLabels);
+      od.label = bp.text;
+      od.branchDefaultLabel = bp.text;
+      delete od.labelSynced;
+      stylePatch.color = bp.color;
+      stylePatch.tone = bp.color;
+      stylePatch.dashed = bp.dashed;
+    }
+    od.style = Object.assign({}, DEFAULTS, od.style, stylePatch);
     const ob = await figma.getNodeByIdAsync(od.to);
     o.name = formatConnectorName(dia, alive(ob) ? ob : '');
     writeData(o, od);
@@ -3376,8 +3433,20 @@ async function linkToDiamond(dia, c) {
   const d = readData(c);
   if (!d || d.from === dia.id || d.to === dia.id) return false;
   if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) { notifyFull(); return false; }
+  const curOuts = await diamondOuts(dia);
+  const existingLabels = curOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
   d.from = dia.id;
-  d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
+  const stylePatch = { path: 'elbow', startSide: 'bottom', startCap: 'NONE' };
+  if (!String(d.label || '').trim()) {
+    const bp = pickNextBranchLabel(existingLabels);
+    d.label = bp.text;
+    d.branchDefaultLabel = bp.text;
+    delete d.labelSynced;
+    stylePatch.color = bp.color;
+    stylePatch.tone = bp.color;
+    stylePatch.dashed = bp.dashed;
+  }
+  d.style = Object.assign({}, DEFAULTS, d.style, stylePatch);   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
   c.name = formatConnectorName(dia, alive(b) ? b : '');
   writeData(c, d);
@@ -3394,7 +3463,7 @@ function tipChoice(n) {
     if (isTip(p)) {
       try {
         const td = JSON.parse(gpd(p, TIP_KEY));
-        if (td.toggleMenu || td.presetId || td.removeLabel || td.style || td.color || td.pos || td.dashed !== undefined) return td;
+        if (td.toggleMenu || td.presetId || td.branchLabel || td.removeLabel || td.style || td.color || td.pos || td.dashed !== undefined) return td;
       } catch (e) { return null; }
     }
     p = p.parent;
@@ -3707,13 +3776,27 @@ async function connect(a, b) {
   }
   const data = { from: a.id, to: b.id, style: styleOf(settings) };
   if (pendingLabel.trim()) { data.label = pendingLabel.trim(); pendingLabel = ''; }
+  const fromDiamond = isDiamond(a);
+  if (fromDiamond && !data.label) {
+    const existingOuts = await diamondOuts(a);
+    const existingLabels = existingOuts.map(x => { const xd = readData(x); return xd ? xd.label : ''; });
+    const bp = pickNextBranchLabel(existingLabels);
+    data.label = bp.text;
+    data.branchDefaultLabel = bp.text;
+    data.style = Object.assign({}, data.style, {
+      color: bp.color,
+      tone: bp.color,
+      dashed: bp.dashed,
+      startCap: 'NONE'
+    });
+  }
   writeData(v, data);
   try { v.setRelaunchData({ open: 'Restyle or relabel this connector' }); } catch (e) { /* ignore */ }
   connectorIds.add(v.id);
   await draw(v);
   lastConnectorId = v.id;
-  if (isDiamond(a)) await assignDiamondSides(a);   // routes it out of the right free point
-  if (!FREEFLOW_API && !data.label) {
+  if (fromDiamond) await assignDiamondSides(a);   // routes it out of the right free point
+  if (!FREEFLOW_API && !data.label && !fromDiamond) {
     await labelSession.begin(v.id);
   }
   return v;
@@ -3852,7 +3935,8 @@ async function setLabel(text) {
   const cons = await selectedConnectors();
   for (const c of cons) {
     const d = readData(c); if (!d) continue;
-    d.label = text;
+    const cleaned = String(text || '').trim();
+    d.label = (!cleaned && diamondIds.has(d.from)) ? (d.branchDefaultLabel || 'Yes') : text;
     delete d.labelSynced;   // the panel wins over any canvas edit
     writeData(c, d);
     await draw(c);
@@ -4329,6 +4413,33 @@ async function onSelectionChange(snapshot) {
       lastSelIds = figma.currentPage.selection.map(n => n.id);
       return;
     }
+    if (choice && choice.branchLabel) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd) {
+        const bp = findBranchLabelPreset(choice.branchLabel);
+        cd.label = bp ? bp.text : String(choice.branchLabel);
+        cd.branchDefaultLabel = cd.label;
+        delete cd.labelSynced;
+        delete cd.isPlaceholder;
+        if (bp) {
+          cd.style = Object.assign({}, DEFAULTS, cd.style, {
+            color: bp.color,
+            tone: bp.color,
+            dashed: bp.dashed
+          });
+        }
+        writeData(conn, cd);
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
     if (choice && choice.removeLabel) {
       cancelTipRemoval();
       const conn = await figma.getNodeByIdAsync(choice.c);
@@ -4742,7 +4853,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '34';
+const ENGINE_VERSION = '35';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

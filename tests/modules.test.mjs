@@ -513,3 +513,33 @@ test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proxim
   assert.deepEqual({ x: ld.to.x, y: ld.to.y }, { x: 200, y: 200 });
   assert.ok(ld.tangentStart.y < 0 && ld.tangentEnd.y > 0, 'expected smooth vertical S-curve tangents');
 });
+
+test('Branch Labels: pickNextBranchLabel sequences Yes -> No -> Else with semantic color coupling', () => {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
+  const ctx = { figma: {} };
+  vm.createContext(ctx);
+  vm.runInContext(
+    'const INLINE_PLACEHOLDER = "Press Enter to label…";\n' +
+    cfg + '\n' + store +
+    '\n;this.__exports = { BRANCH_LABEL_PRESETS, pickNextBranchLabel, findBranchLabelPreset };',
+    ctx
+  );
+  const { BRANCH_LABEL_PRESETS, pickNextBranchLabel, findBranchLabelPreset } = ctx.__exports;
+  assert.equal(BRANCH_LABEL_PRESETS.length, 7);
+
+  // Auto-fill sequence: Yes (green solid) -> No (red dashed) -> Else (orange dashed) -> Case 4
+  const b1 = pickNextBranchLabel([]);
+  assert.deepEqual({ text: b1.text, color: b1.color, dashed: b1.dashed }, { text: 'Yes', color: '#34C759', dashed: false });
+  const b2 = pickNextBranchLabel(['Yes']);
+  assert.deepEqual({ text: b2.text, color: b2.color, dashed: b2.dashed }, { text: 'No', color: '#FF3B30', dashed: true });
+  const b3 = pickNextBranchLabel(['yes', 'NO']);
+  assert.deepEqual({ text: b3.text, color: b3.color, dashed: b3.dashed }, { text: 'Else', color: '#FF9500', dashed: true });
+  const b4 = pickNextBranchLabel(['Yes', 'No', 'Else']);
+  assert.equal(b4.text, 'Case 4');
+
+  // Case-insensitive lookup for Quick Fill semantic colors
+  const failed = findBranchLabelPreset('failed');
+  assert.deepEqual({ text: failed.text, color: failed.color, dashed: failed.dashed }, { text: 'Failed', color: '#FF3B30', dashed: true });
+  assert.equal(findBranchLabelPreset('Custom path'), null);
+});
