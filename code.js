@@ -2052,6 +2052,63 @@ function reslot(list, role, selfId) {
   });
 }
 
+// Pure Figma Adapter: projects a validated ConnectorPlan onto VectorNode `v` (z-order, position, network, stroke).
+async function projectPlanToVector(v, plan, s, w) {
+  const { putMainInFront, mainVerts, minX, minY } = plan;
+  const par = v.parent;
+  if (par && 'children' in par && par.type !== 'INSTANCE') {
+    if (!putMainInFront) {
+      if (par.children[0] !== v) { try { par.insertChild(0, v); } catch (e) { /* ignore */ } }
+    } else if (par.children[par.children.length - 1] !== v) {
+      try { par.appendChild(v); } catch (e) { /* ignore */ }
+    }
+  }
+  const off = parentOffset(par);
+  ConnectorRepository.markSelfWrite(v.id);
+  setNum(v, 'x', minX - off.x);
+  setNum(v, 'y', minY - off.y);
+
+  const hasStartOv = !!plan.startSeg;
+  const hasEndOv = !!plan.endSeg;
+  let vertices, segments;
+  if (s.path === 'elbow' && plan.network) {
+    vertices = plan.network.vertices.map(p => ({
+      x: p.x - minX, y: p.y - minY,
+      strokeCap: p.isStart ? (hasStartOv ? 'NONE' : s.startCap) : p.isEnd ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
+      strokeJoin: 'ROUND', cornerRadius: p.cornerRadius
+    }));
+    segments = plan.network.segments.map(sg => ({
+      start: sg.start, end: sg.end, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 }
+    }));
+  } else {
+    const mainSegs = (putMainInFront || s.path !== 'elbow')
+      ? plan.segs
+      : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
+    const last = mainVerts.length - 1;
+    vertices = mainVerts.map((p, i) => ({
+      x: p.x - minX, y: p.y - minY,
+      strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
+      strokeJoin: 'ROUND', cornerRadius: 0
+    }));
+    segments = mainSegs.map(sg => ({
+      start: sg.start, end: sg.end,
+      tangentStart: sg.tangentStart || { x: 0, y: 0 },
+      tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
+    }));
+  }
+  try {
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  } catch (e) {
+    vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
+    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
+  }
+  ConnectorRepository.markSelfWrite(v.id);
+  if (v.fills.length) v.fills = [];
+  setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
+  setNum(v, 'strokeWeight', w);
+  setDash(v, s.dashed ? DASH.slice() : []);
+}
+
 // ---------- drawing ----------
 async function draw(v) {
   const d = readData(v);
@@ -2060,7 +2117,7 @@ async function draw(v) {
   const a = await getNodeCached(d.from);
   const b = await getNodeCached(d.to);
   if (!alive(a) || !alive(b) || !box(a) || !box(b)) { await handleMissing(v, d, a, b); return false; }
-  d.fa = fingerprint(a); d.fb = fingerprint(b);   // what each end is attached to, for reattaching later
+  d.fa = fingerprint(a); d.fb = fingerprint(b);
   if (d.orphanSince) { delete d.orphanSince; orphanIds.delete(v.id); await setConnectorHidden(v, d, false); }
 
   const A = box(a), B = box(b);
@@ -2076,13 +2133,8 @@ async function draw(v) {
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
   const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
-  // One-time heal if a v26 connector had a collapsed bendOffset from single-corner drag
-  if (Number(d.ver) === 26 && d.bendOffset && Array.isArray(d.pts) && d.pts.length < 4) {
-    delete d.bendOffset;
-  }
 
-  // Single Geometry Seam: ConnectorGeometry computes route, split-Z overlays, CAD gaps,
-  // visible label anchor, and enforces 0px continuity invariants.
+  // 1. Compute validated layout through ConnectorGeometry Seam (0px continuity guaranteed)
   const plan = ConnectorGeometry.computeLayout({
     A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
     bendOffset: d.bendOffset || null,
@@ -2093,83 +2145,19 @@ async function draw(v) {
   });
   if (plan.fellBack) { delete d.bendOffset; delete d.endOffset; }
 
-  const { labelAnchor, labelMid, labelDir, putMainInFront, mainVerts, minX, minY } = plan;
-
-  const par = v.parent;
-  if (par && 'children' in par && par.type !== 'INSTANCE') {
-    if (!putMainInFront) {
-      if (par.children[0] !== v) { try { par.insertChild(0, v); } catch (e) { /* ignore */ } }
-    } else {
-      if (par.children[par.children.length - 1] !== v) { try { par.appendChild(v); } catch (e) { /* ignore */ } }
-    }
-  }
-
+  // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
-  const mainSegs = (putMainInFront || s.path !== 'elbow')
-    ? plan.segs
-    : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
-
-  const off = parentOffset(v.parent);
-  ConnectorRepository.markSelfWrite(v.id);
-  setNum(v, 'x', minX - off.x);
-  setNum(v, 'y', minY - off.y);
-
-  const hasStartOv = !!plan.startSeg;
-  const hasEndOv = !!plan.endSeg;
-  let vertices, segments;
-  if (s.path === 'elbow' && plan.network) {
-    const net = plan.network;
-    vertices = net.vertices.map(p => ({
-      x: p.x - minX,
-      y: p.y - minY,
-      strokeCap: p.isStart ? (hasStartOv ? 'NONE' : s.startCap) : p.isEnd ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
-      strokeJoin: 'ROUND',
-      cornerRadius: p.cornerRadius
-    }));
-    segments = net.segments.map(sg => ({
-      start: sg.start, end: sg.end,
-      tangentStart: { x: 0, y: 0 },
-      tangentEnd: { x: 0, y: 0 }
-    }));
-  } else {
-    const last = mainVerts.length - 1;
-    vertices = mainVerts.map((p, i) => ({
-      x: p.x - minX,
-      y: p.y - minY,
-      strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
-      strokeJoin: 'ROUND',
-      cornerRadius: 0
-    }));
-    segments = mainSegs.map(sg => ({
-      start: sg.start, end: sg.end,
-      tangentStart: sg.tangentStart || { x: 0, y: 0 },
-      tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
-    }));
-  }
-
-  try {
-    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
-  } catch (e) {
-    vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
-    await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
-  }
-  ConnectorRepository.markSelfWrite(v.id);
-
-  if (v.fills.length) v.fills = [];
-  setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
-  setNum(v, 'strokeWeight', w);
-  setDash(v, s.dashed ? DASH.slice() : []);
-
+  await projectPlanToVector(v, plan, s, w);
   setName(v, formatConnectorName(a, b));
-  // Sync front-layer inner end segments (overlay stubs)
   await syncOverlaySegment(v, d, 'startOverlayId', plan.startSeg, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', plan.endSeg, 'NONE', s.endCap, s, w);
 
+  // 3. Persist state & notify peers affected by slot or CAD-crossing changes
+  const { labelAnchor, labelMid, labelDir, mainVerts } = plan;
   const prevVer = Number(d.ver) || 0;
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
   const newPts = s.path === 'curved' ? [plan.verts[0], plan.mid, plan.verts[plan.verts.length - 1]] : plan.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   const ptsChanged = !ptsEqual(prevPts, newPts);
-  // Migrate pre-v23 connectors that may have had labelT / labelPos polluted by frame-drag misdetection
   if (prevVer > 0 && prevVer < 23 && !d.userMovedLabel) {
     delete d.labelT;
     if (d.style && d.style.labelPos && d.style.labelPos !== 'center') {
@@ -2180,7 +2168,7 @@ async function draw(v) {
   d.sig = sigOf(A, B);
   d.sa = plan.sides[0]; d.sb = plan.sides[1]; d.o0 = plan.o0; d.o3 = plan.o3;
   d.ver = RENDER_VERSION;
-  d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
+  d.mid = { x: labelMid.x, y: labelMid.y };
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   d.mainBox = plan.mainBox;
@@ -5048,7 +5036,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '40';
+const ENGINE_VERSION = '41';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
