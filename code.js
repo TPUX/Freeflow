@@ -95,7 +95,7 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 20;   // 20: clamp auto-placed chip labels strictly inside inter-frame gaps
+const RENDER_VERSION = 21;   // 21: avoid elbow bend corners when auto-placing chip labels inside gaps
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -896,6 +896,59 @@ function clampLabelXToGap(cx, labelWidth, gapLeft, gapRight, pad) {
   return Math.max(minCx, Math.min(maxCx, cx));
 }
 
+// Pure helper: ensure an auto-placed Chip neither invades adjacent frames nor straddles an elbow bend corner.
+// 1) If the Chip's horizontal span covers an elbow corner near `cy`, try sliding it onto the longer clear
+//    straight sub-span inside [gapLeft + pad, gapRight - pad] without touching the corner.
+// 2) If neither half-gap is wide enough to hold the Chip away from the corner, lift the Chip 6px to the
+//    outer side of the bend (above a downward bend, below an upward bend) so the corner stays 100% visible.
+function placeChipAvoidingCorners(cx, cy, bw, bh, pts, gapLeft, gapRight, radius, pos, strokeWidth) {
+  const pad = 8;
+  const clampedX = clampLabelXToGap(cx, bw, gapLeft, gapRight, pad);
+  if (pos !== 'center' || !pts || pts.length < 3) {
+    return { cx: clampedX, cy, lifted: false };
+  }
+  const cPad = Math.max(8, (Number(radius) || 8) + 4);
+  const wHalf = Math.max(1, Number(strokeWidth) || 2) / 2;
+
+  // Find any interior elbow corner that lies inside the Chip's bounding box (with corner clearance)
+  let hitCorner = null;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const inX = p.x >= clampedX - bw / 2 - cPad && p.x <= clampedX + bw / 2 + cPad;
+    const inY = p.y >= cy - bh / 2 - 4 && p.y <= cy + bh / 2 + 4;
+    if (inX && inY) {
+      const prev = pts[i - 1], next = pts[i + 1];
+      // Determine which way the vertical leg turns away from this corner
+      const vertDy = Math.abs(next.x - p.x) < 0.5 ? (next.y - p.y) : (prev.y - p.y);
+      hitCorner = { x: p.x, y: p.y, vertDy };
+      break;
+    }
+  }
+  if (!hitCorner) return { cx: clampedX, cy, lifted: false };
+
+  // Try fitting strictly to the left or right of the corner while staying inside the gap
+  const leftMin = (gapLeft != null ? gapLeft + pad : -Infinity) + bw / 2;
+  const leftMax = hitCorner.x - cPad - bw / 2;
+  const rightMin = hitCorner.x + cPad + bw / 2;
+  const rightMax = (gapRight != null ? gapRight - pad : Infinity) - bw / 2;
+  const canLeft = leftMax >= leftMin && isFinite(leftMax);
+  const canRight = rightMax >= rightMin && isFinite(rightMin);
+  if (canLeft || canRight) {
+    const candL = canLeft ? Math.max(leftMin, Math.min(leftMax, clampedX)) : Infinity;
+    const candR = canRight ? Math.max(rightMin, Math.min(rightMax, clampedX)) : Infinity;
+    const bestX = Math.abs(candL - clampedX) <= Math.abs(candR - clampedX) ? candL : candR;
+    return { cx: bestX, cy, lifted: false };
+  }
+
+  // Neither side of the corner inside the gap can fit the Chip → lift to the outside of the bend
+  // so both the 90° corner and the vertical stem stay completely visible.
+  const gapY = 6 + wHalf;
+  const outY = hitCorner.vertDy >= 0
+    ? hitCorner.y - bh / 2 - gapY   // bend turns down → place Chip cleanly above
+    : hitCorner.y + bh / 2 + gapY;  // bend turns up → place Chip cleanly below
+  return { cx: clampedX, cy: outY, lifted: true };
+}
+
 // Pure CAD-style crossing break helper:
 // Horizontal segments stay continuous; vertical segments break cleanly around perpendicular
 // horizontal crossings in `others`, leaving a clear gap inside the same single VectorNetwork.
@@ -1450,10 +1503,14 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     else if (pos === 'top') cy -= bh / 2 + gap;
     else if (pos === 'bottom') cy += bh / 2 + gap;
   }
-  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap (never invading adjacent screens),
-  // while still honoring manual drags (d.keepLabel).
+  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap AND never straddling
+  // an elbow bend corner, while still honoring manual drags (d.keepLabel).
+  let liftedForCorner = false;
   if (want === 'chip' && !d.keepLabel) {
-    cx = clampLabelXToGap(cx, bw, labelGapLeft, labelGapRight, 8);
+    const adj = placeChipAvoidingCorners(cx, cy, bw, bh, pts, labelGapLeft, labelGapRight, s.radius, pos, s.width);
+    cx = adj.cx;
+    cy = adj.cy;
+    liftedForCorner = !!adj.lifted;
   }
   // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
   // left of the line → right-aligned (the edge near the line stays put as the text changes).
@@ -1465,7 +1522,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     if (inner && inner.layoutMode !== 'NONE' && inner.primaryAxisAlignItems !== pa) inner.primaryAxisAlignItems = pa;
   }
   setNum(lab, 'x', Math.round(cx - off.x - bw / 2));
-  if (want === 'chip' && pos !== 'top' && pos !== 'bottom') {
+  if (want === 'chip' && pos !== 'top' && pos !== 'bottom' && !liftedForCorner) {
     // keep where a one-line chip would sit; extra lines push it up, not down
     const h0 = Math.min(bh, parseFloat(gpd(lab, 'h0')) || bh);
     setNum(lab, 'y', Math.round(cy - off.y + h0 / 2 - bh));
@@ -3315,7 +3372,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '11';
+const ENGINE_VERSION = '12';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

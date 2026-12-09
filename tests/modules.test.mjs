@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners };', ctx);
   return ctx.__exports;
 }
 
@@ -247,4 +247,21 @@ test('RoutingModule: computeChipMaxWidth and clampLabelXToGap keep labels strict
   assert.equal(clampLabelXToGap(450, 148, 300, 465, 8), 383); // pushed left out of right frame
   // Label wider than gap -> centered in gap
   assert.equal(clampLabelXToGap(320, 160, 300, 465, 8), 382.5);
+});
+
+test('RoutingModule: placeChipAvoidingCorners lifts or slides chip so elbow corners stay unobstructed', () => {
+  const { placeChipAvoidingCorners } = loadRoutingModule();
+  // Elbow turns DOWN at x = 400 inside gap [320, 480] (width 160)
+  const pts = [{ x: 260, y: 200 }, { x: 400, y: 200 }, { x: 400, y: 340 }, { x: 540, y: 340 }];
+  // Case 1: Long chip (144x56) cannot fit on either 80px half-gap -> lifts cleanly ABOVE downward bend
+  const lifted = placeChipAvoidingCorners(400, 200, 144, 56, pts, 320, 480, 8, 'center', 2);
+  assert.equal(lifted.lifted, true);
+  assert.equal(lifted.cx, 400);
+  assert.ok(lifted.cy + 28 < 200 - 5, `expected lifted chip bottom (${lifted.cy + 28}) strictly above bend y=200`);
+
+  // Case 2: Short chip (40x24) fits cleanly to the left of the bend inside [328, 388] -> stays centered on line
+  const slid = placeChipAvoidingCorners(385, 200, 40, 24, pts, 320, 480, 8, 'center', 2);
+  assert.equal(slid.lifted, false);
+  assert.equal(slid.cy, 200);
+  assert.ok(slid.cx + 20 <= 400 - 12, `expected slid chip right (${slid.cx + 20}) clear of bend x=400`);
 });

@@ -91,6 +91,6 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 20;   // 20: clamp auto-placed chip labels strictly inside inter-frame gaps
+const RENDER_VERSION = 21;   // 21: avoid elbow bend corners when auto-placing chip labels inside gaps
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

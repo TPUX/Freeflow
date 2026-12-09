@@ -445,10 +445,14 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     else if (pos === 'top') cy -= bh / 2 + gap;
     else if (pos === 'bottom') cy += bh / 2 + gap;
   }
-  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap (never invading adjacent screens),
-  // while still honoring manual drags (d.keepLabel).
+  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap AND never straddling
+  // an elbow bend corner, while still honoring manual drags (d.keepLabel).
+  let liftedForCorner = false;
   if (want === 'chip' && !d.keepLabel) {
-    cx = clampLabelXToGap(cx, bw, labelGapLeft, labelGapRight, 8);
+    const adj = placeChipAvoidingCorners(cx, cy, bw, bh, pts, labelGapLeft, labelGapRight, s.radius, pos, s.width);
+    cx = adj.cx;
+    cy = adj.cy;
+    liftedForCorner = !!adj.lifted;
   }
   // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
   // left of the line → right-aligned (the edge near the line stays put as the text changes).
@@ -460,7 +464,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     if (inner && inner.layoutMode !== 'NONE' && inner.primaryAxisAlignItems !== pa) inner.primaryAxisAlignItems = pa;
   }
   setNum(lab, 'x', Math.round(cx - off.x - bw / 2));
-  if (want === 'chip' && pos !== 'top' && pos !== 'bottom') {
+  if (want === 'chip' && pos !== 'top' && pos !== 'bottom' && !liftedForCorner) {
     // keep where a one-line chip would sit; extra lines push it up, not down
     const h0 = Math.min(bh, parseFloat(gpd(lab, 'h0')) || bh);
     setNum(lab, 'y', Math.round(cy - off.y + h0 / 2 - bh));
