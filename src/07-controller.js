@@ -65,7 +65,7 @@ async function handleMissing(v, d, a, b) {
   if (na && nb && na.id !== nb.id) {
     d.from = na.id; d.to = nb.id;
     delete d.orphanSince; orphanIds.delete(v.id);
-    v.name = na.name + ' → ' + nb.name;
+    v.name = formatConnectorName(na.name, nb.name);
     writeData(v, d);
     await setConnectorHidden(v, d, false);
     await draw(v);
@@ -126,7 +126,7 @@ async function connect(a, b) {
     return existing;
   }
   const v = figma.createVector();
-  v.name = a.name + ' → ' + b.name;
+  v.name = formatConnectorName(a.name, b.name);
   const par = chooseParent(a, b);
   if (settings.layerOrder === 'behind') {
     try { par.insertChild(0, v); } catch (e) { par.appendChild(v); }
@@ -208,7 +208,7 @@ async function retargetTo(target) {
     delete d.fb;
     if (isDiamond(target)) d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', endSide: 'left', endCap: 'NONE' });   // into the diamond's left point
     if (alive(from)) {
-      c.name = from.name + ' → ' + target.name;
+      c.name = formatConnectorName(from.name, target.name);
       const par = chooseParent(from, target);
       if (c.parent !== par) par.appendChild(c);
     }
@@ -288,7 +288,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
-    if (alive(a) && alive(b)) c.name = a.name + ' → ' + b.name;
+    if (alive(a) && alive(b)) c.name = formatConnectorName(a.name, b.name);
     writeData(c, d);
     await draw(c);
   }
@@ -444,9 +444,45 @@ async function refreshChanged(full = true) {
 }
 
 const REFRESH_MS = 150;
+let renameTimer = null;
 function schedule() {
   if (refreshTimer) return;
   refreshTimer = setTimeout(() => { refreshTimer = null; refreshChanged(false).then(postState).catch(err => ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 })); }, REFRESH_MS);
+}
+// Lightweight name-only sync when an endpoint layer is renamed (200ms debounce, zero routing / zero redraw / zero pluginData write).
+function scheduleRename() {
+  if (renameTimer) return;
+  renameTimer = setTimeout(async () => {
+    renameTimer = null;
+    if (!pendingRenameIds.size) return;
+    const ids = Array.from(pendingRenameIds);
+    pendingRenameIds = new Set();
+    beginBatch();
+    try {
+      await prefetchNodes(ids);
+      const toFetch = [];
+      const rows = [];
+      for (const id of ids) {
+        const v = await getNodeCached(id);
+        const d = alive(v) ? readData(v) : null;
+        if (!d) continue;
+        rows.push({ v, d });
+        toFetch.push(d.from, d.to);
+        if (d.startOverlayId) toFetch.push(d.startOverlayId);
+        if (d.endOverlayId) toFetch.push(d.endOverlayId);
+      }
+      await prefetchNodes(toFetch);
+      for (const { v, d } of rows) {
+        const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
+        if (!alive(a) || !alive(b)) continue;
+        const nextName = formatConnectorName(a.name, b.name);
+        setName(v, nextName);
+        if (d.startOverlayId) setName(await getNodeCached(d.startOverlayId), nextName + ' (start)');
+        if (d.endOverlayId) setName(await getNodeCached(d.endOverlayId), nextName + ' (end)');
+      }
+    } catch (e) { /* ignore rename sync errors */ }
+    finally { endBatch(); }
+  }, 200);
 }
 
 function onNodeChange(e) {
@@ -477,6 +513,14 @@ function onNodeChange(e) {
     if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || overlayIds.has(c.id)) continue;
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
+      if (props.indexOf('name') !== -1) {
+        // O(1) lookup: only react when a direct connector endpoint itself was renamed
+        const direct = byEnd.get(c.id);
+        if (direct && direct.size) {
+          direct.forEach(id => pendingRenameIds.add(id));
+          scheduleRename();
+        }
+      }
       if (!props.some(p => GEOM_PROPS.has(p))) continue;
       const cs = endIndex.get(c.id);
       if (cs) { cs.forEach(id => pendingIds.add(id)); if (props.indexOf('parent') !== -1) indexDirty = true; hit = true; continue; }

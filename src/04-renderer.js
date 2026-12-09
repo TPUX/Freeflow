@@ -248,6 +248,7 @@ async function draw(v) {
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
 
+  setName(v, formatConnectorName(a.name, b.name));
   // Sync front-layer inner end segments (overlay stubs)
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
@@ -329,6 +330,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     overlayIds.add(ov.id);
     d[key] = ov.id;
   } else {
+    setName(ov, v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)'));
     overlayIds.add(ov.id);
     if (ov.parent !== par) {
       par.appendChild(ov);
@@ -454,6 +456,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
     try { await ensureFontLoaded(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
     t.characters = text;
   }
+  setName(lab, formatLabelLayerName(want, text));
   delete d.labelColor;
   if (want === 'block') styleIfBlock(lab);   // tag color applied just below
   applyTone(lab, s.tone);   // chip / block tag follow the element's color
@@ -548,6 +551,11 @@ function anchorLabelGrowth(lab) {
   if (!alive(lab)) return false;
   // Live-wrap chip labels while typing on the canvas so they stay inside the segment maxW
   const isChip = gpd(lab, 'style') === 'chip';
+  const tLive = labelTextNode(lab);
+  if (tLive) {
+    const kind = isDiamondBlock(lab) ? 'diamond' : (isChip ? 'chip' : 'block');
+    setName(lab, formatLabelLayerName(kind, tLive.characters));
+  }
   if (isChip) {
     const maxW = parseFloat(gpd(lab, 'maxW')) || 180;
     const maxTextW = Math.max(44, maxW - 20);

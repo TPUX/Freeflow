@@ -69,6 +69,7 @@ let byEnd = new Map();        // end object id → connector ids (direct ends on
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
 let indexBuilt = false, indexDirty = true;
 let pendingIds = new Set();   // connectors to re-check on the next refresh
+let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (lightweight name-only sync, no redraw)
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
 let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
@@ -164,6 +165,18 @@ async function ensureFontLoaded(font) {
   if (loadedFonts.has(key)) return;
   await figma.loadFontAsync(font);
   loadedFonts.add(key);
+}
+function setName(n, name) {
+  if (alive(n) && n.name !== name) n.name = name;
+}
+function formatConnectorName(fromName, toName) {
+  return '→ ' + (fromName || 'Start') + ' → ' + (toName || 'End');
+}
+function formatLabelLayerName(kind, text) {
+  const prefix = kind === 'block' ? 'Condition' : kind === 'diamond' ? 'Branch' : 'Label';
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean === PLACEHOLDER || clean === INLINE_PLACEHOLDER) return prefix;
+  return prefix + ' · ' + (clean.length > 16 ? clean.slice(0, 16) + '…' : clean);
 }
 function ptsEqual(a, b) {
   if (a === b) return true;

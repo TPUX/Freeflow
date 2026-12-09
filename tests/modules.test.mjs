@@ -371,3 +371,26 @@ test('CanvasActionBar: matchConnectorPreset and LABEL_TYPE_NAMES align with UI v
   assert.equal(matchConnectorPreset({ color: '#ff9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, list)?.id, 'primary');
   assert.equal(matchConnectorPreset({ color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, list), null);
 });
+
+test('Config & Naming: built-in presets order and layer naming formatters', () => {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
+  const ctx = { figma: {} };
+  vm.createContext(ctx);
+  vm.runInContext(
+    'const INLINE_PLACEHOLDER = "Press Enter to label…";\n' +
+    cfg + '\n' + store +
+    '\n;this.__exports = { DEFAULT_PRESETS, formatConnectorName, formatLabelLayerName };',
+    ctx
+  );
+  const { DEFAULT_PRESETS, formatConnectorName, formatLabelLayerName } = ctx.__exports;
+  assert.deepEqual(Array.from(DEFAULT_PRESETS, p => p.name), ['Primary', 'Branch', 'Subtle', 'Success', 'Error']);
+  for (const p of DEFAULT_PRESETS) {
+    assert.equal(p.startCap, 'CIRCLE_FILLED');
+    assert.equal(p.endCap, 'ARROW_EQUILATERAL');
+  }
+  assert.equal(formatConnectorName('Login Btn', 'Home Screen'), '→ Login Btn → Home Screen');
+  assert.equal(formatLabelLayerName('chip', '叫我昂'), 'Label · 叫我昂');
+  assert.equal(formatLabelLayerName('block', '用户未绑定手机时进入引导流程页面并提示'), 'Condition · 用户未绑定手机时进入引导流程页面…');
+  assert.equal(formatLabelLayerName('diamond', 'Label'), 'Branch');
+});

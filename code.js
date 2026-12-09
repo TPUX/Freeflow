@@ -90,9 +90,9 @@ const STYLE_KEYS = ['path', 'startCap', 'endCap', 'color', 'width', 'dashed', 'r
 const DEFAULT_PRESETS = [
   { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
   { id: 'branch', name: 'Branch', color: '#FF9500', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
+  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
   { id: 'yes', name: 'Success', color: '#34C759', dashed: false, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true },
-  { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
+  { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
 const RENDER_VERSION = 25;   // 25: keep corner slide strictly on the active horizontal leg (never cross into empty air)
@@ -170,6 +170,7 @@ let byEnd = new Map();        // end object id → connector ids (direct ends on
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
 let indexBuilt = false, indexDirty = true;
 let pendingIds = new Set();   // connectors to re-check on the next refresh
+let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (lightweight name-only sync, no redraw)
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
 let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
@@ -265,6 +266,18 @@ async function ensureFontLoaded(font) {
   if (loadedFonts.has(key)) return;
   await figma.loadFontAsync(font);
   loadedFonts.add(key);
+}
+function setName(n, name) {
+  if (alive(n) && n.name !== name) n.name = name;
+}
+function formatConnectorName(fromName, toName) {
+  return '→ ' + (fromName || 'Start') + ' → ' + (toName || 'End');
+}
+function formatLabelLayerName(kind, text) {
+  const prefix = kind === 'block' ? 'Condition' : kind === 'diamond' ? 'Branch' : 'Label';
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean === PLACEHOLDER || clean === INLINE_PLACEHOLDER) return prefix;
+  return prefix + ' · ' + (clean.length > 16 ? clean.slice(0, 16) + '…' : clean);
 }
 function ptsEqual(a, b) {
   if (a === b) return true;
@@ -1610,6 +1623,7 @@ async function draw(v) {
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
 
+  setName(v, formatConnectorName(a.name, b.name));
   // Sync front-layer inner end segments (overlay stubs)
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
@@ -1691,6 +1705,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     overlayIds.add(ov.id);
     d[key] = ov.id;
   } else {
+    setName(ov, v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)'));
     overlayIds.add(ov.id);
     if (ov.parent !== par) {
       par.appendChild(ov);
@@ -1816,6 +1831,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
     try { await ensureFontLoaded(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
     t.characters = text;
   }
+  setName(lab, formatLabelLayerName(want, text));
   delete d.labelColor;
   if (want === 'block') styleIfBlock(lab);   // tag color applied just below
   applyTone(lab, s.tone);   // chip / block tag follow the element's color
@@ -1910,6 +1926,11 @@ function anchorLabelGrowth(lab) {
   if (!alive(lab)) return false;
   // Live-wrap chip labels while typing on the canvas so they stay inside the segment maxW
   const isChip = gpd(lab, 'style') === 'chip';
+  const tLive = labelTextNode(lab);
+  if (tLive) {
+    const kind = isDiamondBlock(lab) ? 'diamond' : (isChip ? 'chip' : 'block');
+    setName(lab, formatLabelLayerName(kind, tLive.characters));
+  }
   if (isChip) {
     const maxW = parseFloat(gpd(lab, 'maxW')) || 180;
     const maxTextW = Math.max(44, maxW - 20);
@@ -2553,7 +2574,7 @@ async function makeDiamond(c, at) {
   // sharp-cornered diamond, dark fill, 2px border.
   const DS = 20, DH = DS / 2;
   const dia = figma.createVector();
-  dia.name = 'Decision ◆';
+  dia.name = 'Branch ◆';
   dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 10 0 L 0 10 L 10 20 L 20 10 L 10 0 Z' }];
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   dia.strokes = [{ type: 'SOLID', color: IF_STROKE }];
@@ -2569,7 +2590,7 @@ async function makeDiamond(c, at) {
   const t = labelTextNode(inner);
   t.characters = String(d.label || '').trim() || PLACEHOLDER;
   const blk = figma.group([inner], parent);
-  blk.name = 'Diamond statement';
+  blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
   // Diamond points: left = in, top = block statement, right = main out, bottom = branches.
   blk.x = Math.round(dia.x + DH - blk.width / 2);
@@ -2586,7 +2607,7 @@ async function makeDiamond(c, at) {
   d.label = '';
   delete d.labelSynced;
   d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
-  c.name = a.name + ' → ' + dia.name;
+  c.name = formatConnectorName(a.name, dia.name);
   writeData(c, d);
   await draw(c);
   // ◆ → B : a new connector in the same style.
@@ -2609,7 +2630,7 @@ async function makeDiamond(c, at) {
     od.from = dia.id;
     od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
     const ob = await figma.getNodeByIdAsync(od.to);
-    o.name = dia.name + ' → ' + (alive(ob) ? ob.name : '');
+    o.name = formatConnectorName(dia.name, alive(ob) ? ob.name : '');
     writeData(o, od);
     await draw(o);
   }
@@ -2750,7 +2771,7 @@ async function restoreDiamondBlock(dia) {
   const t = labelTextNode(inner);
   t.characters = String(info.text || '').trim() || PLACEHOLDER;
   const blk = figma.group([inner], parent);
-  blk.name = 'Diamond statement';
+  blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
   spd(blk, BLOCK_FOR_KEY, dia.id);
   diamondBlockIds.add(blk.id);
@@ -2830,7 +2851,7 @@ async function linkToDiamond(dia, c) {
   d.from = dia.id;
   d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
-  c.name = dia.name + ' → ' + (alive(b) ? b.name : '');
+  c.name = formatConnectorName(dia.name, alive(b) ? b.name : '');
   writeData(c, d);
   await draw(c);
   await assignDiamondSides(dia);
@@ -3080,7 +3101,7 @@ async function handleMissing(v, d, a, b) {
   if (na && nb && na.id !== nb.id) {
     d.from = na.id; d.to = nb.id;
     delete d.orphanSince; orphanIds.delete(v.id);
-    v.name = na.name + ' → ' + nb.name;
+    v.name = formatConnectorName(na.name, nb.name);
     writeData(v, d);
     await setConnectorHidden(v, d, false);
     await draw(v);
@@ -3141,7 +3162,7 @@ async function connect(a, b) {
     return existing;
   }
   const v = figma.createVector();
-  v.name = a.name + ' → ' + b.name;
+  v.name = formatConnectorName(a.name, b.name);
   const par = chooseParent(a, b);
   if (settings.layerOrder === 'behind') {
     try { par.insertChild(0, v); } catch (e) { par.appendChild(v); }
@@ -3223,7 +3244,7 @@ async function retargetTo(target) {
     delete d.fb;
     if (isDiamond(target)) d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', endSide: 'left', endCap: 'NONE' });   // into the diamond's left point
     if (alive(from)) {
-      c.name = from.name + ' → ' + target.name;
+      c.name = formatConnectorName(from.name, target.name);
       const par = chooseParent(from, target);
       if (c.parent !== par) par.appendChild(c);
     }
@@ -3303,7 +3324,7 @@ async function reverseSelected() {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
-    if (alive(a) && alive(b)) c.name = a.name + ' → ' + b.name;
+    if (alive(a) && alive(b)) c.name = formatConnectorName(a.name, b.name);
     writeData(c, d);
     await draw(c);
   }
@@ -3459,9 +3480,45 @@ async function refreshChanged(full = true) {
 }
 
 const REFRESH_MS = 150;
+let renameTimer = null;
 function schedule() {
   if (refreshTimer) return;
   refreshTimer = setTimeout(() => { refreshTimer = null; refreshChanged(false).then(postState).catch(err => ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 })); }, REFRESH_MS);
+}
+// Lightweight name-only sync when an endpoint layer is renamed (200ms debounce, zero routing / zero redraw / zero pluginData write).
+function scheduleRename() {
+  if (renameTimer) return;
+  renameTimer = setTimeout(async () => {
+    renameTimer = null;
+    if (!pendingRenameIds.size) return;
+    const ids = Array.from(pendingRenameIds);
+    pendingRenameIds = new Set();
+    beginBatch();
+    try {
+      await prefetchNodes(ids);
+      const toFetch = [];
+      const rows = [];
+      for (const id of ids) {
+        const v = await getNodeCached(id);
+        const d = alive(v) ? readData(v) : null;
+        if (!d) continue;
+        rows.push({ v, d });
+        toFetch.push(d.from, d.to);
+        if (d.startOverlayId) toFetch.push(d.startOverlayId);
+        if (d.endOverlayId) toFetch.push(d.endOverlayId);
+      }
+      await prefetchNodes(toFetch);
+      for (const { v, d } of rows) {
+        const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
+        if (!alive(a) || !alive(b)) continue;
+        const nextName = formatConnectorName(a.name, b.name);
+        setName(v, nextName);
+        if (d.startOverlayId) setName(await getNodeCached(d.startOverlayId), nextName + ' (start)');
+        if (d.endOverlayId) setName(await getNodeCached(d.endOverlayId), nextName + ' (end)');
+      }
+    } catch (e) { /* ignore rename sync errors */ }
+    finally { endBatch(); }
+  }, 200);
 }
 
 function onNodeChange(e) {
@@ -3492,6 +3549,14 @@ function onNodeChange(e) {
     if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || overlayIds.has(c.id)) continue;
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
+      if (props.indexOf('name') !== -1) {
+        // O(1) lookup: only react when a direct connector endpoint itself was renamed
+        const direct = byEnd.get(c.id);
+        if (direct && direct.size) {
+          direct.forEach(id => pendingRenameIds.add(id));
+          scheduleRename();
+        }
+      }
       if (!props.some(p => GEOM_PROPS.has(p))) continue;
       const cs = endIndex.get(c.id);
       if (cs) { cs.forEach(id => pendingIds.add(id)); if (props.indexOf('parent') !== -1) indexDirty = true; hit = true; continue; }
@@ -4008,7 +4073,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '25';
+const ENGINE_VERSION = '26';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

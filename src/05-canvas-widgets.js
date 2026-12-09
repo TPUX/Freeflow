@@ -504,7 +504,7 @@ async function makeDiamond(c, at) {
   // sharp-cornered diamond, dark fill, 2px border.
   const DS = 20, DH = DS / 2;
   const dia = figma.createVector();
-  dia.name = 'Decision ◆';
+  dia.name = 'Branch ◆';
   dia.vectorPaths = [{ windingRule: 'NONZERO', data: 'M 10 0 L 0 10 L 10 20 L 20 10 L 10 0 Z' }];
   dia.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
   dia.strokes = [{ type: 'SOLID', color: IF_STROKE }];
@@ -520,7 +520,7 @@ async function makeDiamond(c, at) {
   const t = labelTextNode(inner);
   t.characters = String(d.label || '').trim() || PLACEHOLDER;
   const blk = figma.group([inner], parent);
-  blk.name = 'Diamond statement';
+  blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
   // Diamond points: left = in, top = block statement, right = main out, bottom = branches.
   blk.x = Math.round(dia.x + DH - blk.width / 2);
@@ -537,7 +537,7 @@ async function makeDiamond(c, at) {
   d.label = '';
   delete d.labelSynced;
   d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
-  c.name = a.name + ' → ' + dia.name;
+  c.name = formatConnectorName(a.name, dia.name);
   writeData(c, d);
   await draw(c);
   // ◆ → B : a new connector in the same style.
@@ -560,7 +560,7 @@ async function makeDiamond(c, at) {
     od.from = dia.id;
     od.style = Object.assign({}, DEFAULTS, od.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });
     const ob = await figma.getNodeByIdAsync(od.to);
-    o.name = dia.name + ' → ' + (alive(ob) ? ob.name : '');
+    o.name = formatConnectorName(dia.name, alive(ob) ? ob.name : '');
     writeData(o, od);
     await draw(o);
   }
@@ -701,7 +701,7 @@ async function restoreDiamondBlock(dia) {
   const t = labelTextNode(inner);
   t.characters = String(info.text || '').trim() || PLACEHOLDER;
   const blk = figma.group([inner], parent);
-  blk.name = 'Diamond statement';
+  blk.name = formatLabelLayerName('diamond', t.characters);
   inner.name = 'Block';
   spd(blk, BLOCK_FOR_KEY, dia.id);
   diamondBlockIds.add(blk.id);
@@ -781,7 +781,7 @@ async function linkToDiamond(dia, c) {
   d.from = dia.id;
   d.style = Object.assign({}, DEFAULTS, d.style, { path: 'elbow', startSide: 'bottom', startCap: 'NONE' });   // branches leave the bottom point as elbows
   const b = await figma.getNodeByIdAsync(d.to);
-  c.name = dia.name + ' → ' + (alive(b) ? b.name : '');
+  c.name = formatConnectorName(dia.name, alive(b) ? b.name : '');
   writeData(c, d);
   await draw(c);
   await assignDiamondSides(dia);
