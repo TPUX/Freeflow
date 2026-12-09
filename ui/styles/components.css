@@ -3,7 +3,7 @@
   display: flex;
   align-items: center;
   gap: var(--fc-space-col-gap);
-  padding: 8px var(--fc-space-section-x);
+  padding: 10px var(--fc-space-section-x);
   border-bottom: 1px solid var(--fc-border-divider);
 }
 
@@ -67,6 +67,7 @@
 .icon-btn {
   width: var(--fc-ctrl-h);
   height: var(--fc-ctrl-h);
+  margin-right: -5px;
   border: 0;
   border-radius: var(--fc-radius-control);
   background: transparent;
@@ -88,8 +89,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
-  padding: 4px var(--fc-space-section-x);
+  min-height: 36px;
+  padding: 7px var(--fc-space-section-x);
   border-bottom: 1px solid var(--fc-border-divider);
   font-size: var(--fc-font-size-hint);
   color: var(--fc-text-secondary);
@@ -110,13 +111,13 @@
 }
 
 .status-action {
-  height: 20px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 9px;
   border-radius: var(--fc-radius-control);
   border: 0;
   background: var(--fc-bg-brand);
   color: var(--fc-text-onbrand);
-  font: var(--fc-font-weight-value) 11px/20px var(--fc-font-family);
+  font: var(--fc-font-weight-value) 11px/22px var(--fc-font-family);
   cursor: pointer;
   flex: none;
   transition: background var(--fc-motion-fast);
@@ -138,6 +139,7 @@
   font: var(--fc-font-weight-value) var(--fc-font-size-label)/16px var(--fc-font-family);
   cursor: pointer;
   padding: 0 4px;
+  margin-right: -4px;
   border-radius: 3px;
   transition: color var(--fc-motion-fast), background var(--fc-motion-fast);
 }
@@ -249,7 +251,7 @@
   align-items: center;
   gap: 6px;
   height: var(--fc-ctrl-h);
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--fc-radius-control);
   border: 1px solid transparent;
   background: var(--fc-bg-control);
@@ -283,7 +285,8 @@
   font-variant-numeric: tabular-nums;
 }
 .ctrl-input::placeholder { color: var(--fc-text-tertiary); font-weight: 400; }
-.ctrl-input[type="number"]::-webkit-inner-spin-button { opacity: 0.5; }
+.ctrl-input[type="number"]::-webkit-inner-spin-button,
+.ctrl-input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .color-swatch {
   width: 14px;
@@ -325,7 +328,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-radius: var(--fc-radius-control);
   background: var(--fc-bg-control);
 }

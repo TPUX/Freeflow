@@ -22,11 +22,11 @@ token,category,role,value,figma_var,usage
 --fc-font-weight-value,typography,Control value weight,500,,Medium crisp values inside inputs and active pills
 --fc-font-size-hint,typography,Status hint size,11px,,Context status bar text and helper hints
 --fc-line-height-ui,typography,Standard line height,16px,,Default UI row line height
---fc-space-section-x,spacing,Section horizontal padding,12px,,Left/right inset of every inspector section (matches Figma Inspector)
---fc-space-section-y,spacing,Section vertical padding,10px,,Top/bottom breathing room inside each section
---fc-space-row-gap,spacing,Row vertical gap,8px,,Spacing between property rows inside a section
+--fc-space-section-x,spacing,Section horizontal padding,16px,,Left/right inset aligned with Figma plugin title bar (16px)
+--fc-space-section-y,spacing,Section vertical padding,12px,,Top/bottom breathing room inside each inspector section
+--fc-space-row-gap,spacing,Row vertical gap,10px,,Spacing between property rows inside a section
 --fc-space-col-gap,spacing,Column horizontal gap,8px,,Spacing between 2-column or 3-column controls
---fc-space-label-gap,spacing,Label-to-control gap,4px,,Tight gap between field label and its control
+--fc-space-label-gap,spacing,Label-to-control gap,5px,,Clean gap between field label and its control
 --fc-radius-control,radius,Control corner radius,5px,,Inputs / selects / segmented tracks / buttons (Figma UI3 5px)
 --fc-radius-thumb,radius,Segment thumb radius,3.5px,,Inner active pill inside segmented controls
 --fc-radius-pill,radius,Full pill radius,999px,,Toggle switch track and count badge

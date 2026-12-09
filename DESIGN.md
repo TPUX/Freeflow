@@ -47,9 +47,9 @@
 
 ### 2.3 几何、间距与动效（Layout & Motion）
 
-- **面板宽度**：`288px`（`--fc-panel-w`），区块内边距 `10px 12px`（`--fc-space-section-y` / `--fc-space-section-x`），与 Figma 右侧 Inspector 节奏一致。
+- **面板宽度**：`288px`（`--fc-panel-w`），区块内边距 `12px 16px`（`--fc-space-section-y` / `--fc-space-section-x`），左右 `16px` 与 Figma 插件窗口标题栏严丝合缝对齐。
 - **紧凑控件高度**：统一 `24px`（`--fc-ctrl-h`），圆角 `5px`（`--fc-radius-control`）；分段内部滑块圆角 `3.5px`（`--fc-radius-thumb`）。
-- **间距节奏**：行距 `8px`（`--fc-space-row-gap`）、列距 `8px`（`--fc-space-col-gap`）、标签到控件 `4px`（`--fc-space-label-gap`）。
+- **间距节奏**：行距 `10px`（`--fc-space-row-gap`）、列距 `8px`（`--fc-space-col-gap`）、标签到控件 `5px`（`--fc-space-label-gap`）。
 - **动效**：统一 `120ms cubic-bezier(0.2, 0, 0, 1)`（`--fc-motion-fast`），仅用于背景色、描边、开关滑块位移，克制无弹跳。
 
 ---

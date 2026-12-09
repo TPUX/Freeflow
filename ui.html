@@ -27,11 +27,11 @@
   --fc-font-weight-value: 500;
   --fc-font-size-hint: 11px;
   --fc-line-height-ui: 16px;
-  --fc-space-section-x: 12px;
-  --fc-space-section-y: 10px;
-  --fc-space-row-gap: 8px;
+  --fc-space-section-x: 16px;
+  --fc-space-section-y: 12px;
+  --fc-space-row-gap: 10px;
   --fc-space-col-gap: 8px;
-  --fc-space-label-gap: 4px;
+  --fc-space-label-gap: 5px;
   --fc-radius-control: 5px;
   --fc-radius-thumb: 3.5px;
   --fc-radius-pill: 999px;
@@ -70,7 +70,7 @@ body {
   flex-direction: column;
   gap: var(--fc-space-row-gap);
 }
-.section:last-child { border-bottom: 0; }
+.section:last-child { border-bottom: 0; padding-bottom: 14px; }
 
 .sec-head {
   display: flex;
@@ -138,7 +138,7 @@ body {
   display: flex;
   align-items: center;
   gap: var(--fc-space-col-gap);
-  padding: 8px var(--fc-space-section-x);
+  padding: 10px var(--fc-space-section-x);
   border-bottom: 1px solid var(--fc-border-divider);
 }
 
@@ -202,6 +202,7 @@ body {
 .icon-btn {
   width: var(--fc-ctrl-h);
   height: var(--fc-ctrl-h);
+  margin-right: -5px;
   border: 0;
   border-radius: var(--fc-radius-control);
   background: transparent;
@@ -223,8 +224,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
-  padding: 4px var(--fc-space-section-x);
+  min-height: 36px;
+  padding: 7px var(--fc-space-section-x);
   border-bottom: 1px solid var(--fc-border-divider);
   font-size: var(--fc-font-size-hint);
   color: var(--fc-text-secondary);
@@ -245,13 +246,13 @@ body {
 }
 
 .status-action {
-  height: 20px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 9px;
   border-radius: var(--fc-radius-control);
   border: 0;
   background: var(--fc-bg-brand);
   color: var(--fc-text-onbrand);
-  font: var(--fc-font-weight-value) 11px/20px var(--fc-font-family);
+  font: var(--fc-font-weight-value) 11px/22px var(--fc-font-family);
   cursor: pointer;
   flex: none;
   transition: background var(--fc-motion-fast);
@@ -273,6 +274,7 @@ body {
   font: var(--fc-font-weight-value) var(--fc-font-size-label)/16px var(--fc-font-family);
   cursor: pointer;
   padding: 0 4px;
+  margin-right: -4px;
   border-radius: 3px;
   transition: color var(--fc-motion-fast), background var(--fc-motion-fast);
 }
@@ -384,7 +386,7 @@ body {
   align-items: center;
   gap: 6px;
   height: var(--fc-ctrl-h);
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--fc-radius-control);
   border: 1px solid transparent;
   background: var(--fc-bg-control);
@@ -418,7 +420,8 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .ctrl-input::placeholder { color: var(--fc-text-tertiary); font-weight: 400; }
-.ctrl-input[type="number"]::-webkit-inner-spin-button { opacity: 0.5; }
+.ctrl-input[type="number"]::-webkit-inner-spin-button,
+.ctrl-input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .color-swatch {
   width: 14px;
@@ -460,7 +463,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-radius: var(--fc-radius-control);
   background: var(--fc-bg-control);
 }
