@@ -4465,9 +4465,18 @@ function onNodeChange(e) {
         ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
-      if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(p => VECTOR_EDIT_PROPS.has(p))) {
-        pendingManualEditIds.add(c.id);
-        hit = true;
+      if (c.type === 'PROPERTY_CHANGE') {
+        const props = c.properties || [];
+        // Figma VectorNode resizes may emit 'vectorPaths' / 'vectorData' / 'size' rather than 'height';
+        // ignore only pure non-geometric metadata/style props and let ConnectorGeometry verify actual drift.
+        const nonGeomOnly = props.length > 0 && props.every(p =>
+          p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
+          p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
+        );
+        if (!nonGeomOnly) {
+          pendingManualEditIds.add(c.id);
+          hit = true;
+        }
       }
       continue;
     }
@@ -4478,8 +4487,13 @@ function onNodeChange(e) {
       if (c.type === 'DELETE') {
         ConnectorRepository.unregisterOverlay(c.id);
         if (ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
-      } else if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(p => VECTOR_EDIT_PROPS.has(p))) {
-        if (ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
+      } else if (c.type === 'PROPERTY_CHANGE') {
+        const props = c.properties || [];
+        const nonGeomOnly = props.length > 0 && props.every(p =>
+          p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
+          p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
+        );
+        if (!nonGeomOnly && ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
       }
       continue;
     }
@@ -5036,7 +5050,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '41';
+const ENGINE_VERSION = '42';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
