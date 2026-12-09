@@ -838,8 +838,8 @@ async function syncDiamondLeader(dia, blk, info) {
   const cb = alive(blk) ? box(blk) : null;
   const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;
   const nextId = alive(blk)
-    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
-    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
+    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId, 48)
+    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId, 48);
   if (nextId !== (info.leaderId || null)) {
     if (nextId) info.leaderId = nextId; else delete info.leaderId;
     spd(dia, DIAMOND_KEY, JSON.stringify(info));

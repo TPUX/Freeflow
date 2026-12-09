@@ -383,11 +383,11 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 
 // Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):
 // 1px 50%-opacity dashed straight line + 5px solid circle anchor dot on the line/diamond.
-async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId) {
+async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId, threshold) {
   let ld = existingLeaderId ? await figma.getNodeByIdAsync(existingLeaderId) : null;
   if (!alive(ld)) ld = null;
   const cardBox = alive(cardNode) ? box(cardNode) : null;
-  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, 20) : null;
+  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, threshold != null ? threshold : 36) : null;
   if (!geom) {
     if (ld) { leaderIds.delete(ld.id); ld.remove(); }
     return null;

@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 34;   // 34: fix Branch diamond leader edge-proximity & heal drifted mainBox on refresh
+const RENDER_VERSION = 35;   // 35: raise Callout Leader proximity thresholds (36px Condition / 48px Branch) to prevent stubby leaders
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1636,7 +1636,7 @@ function computeDiamondLeaderAnchor(cardBox, diamondBox) {
 // Returns null when the card is within Gestalt proximity (<= threshold).
 function computeCalloutLeader(cardBox, anchorPt, threshold) {
   if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
-  const th = threshold != null ? threshold : 20;
+  const th = threshold != null ? threshold : 36;
   const clampedX = Math.max(cardBox.x, Math.min(cardBox.x + cardBox.w, anchorPt.x));
   const clampedY = Math.max(cardBox.y, Math.min(cardBox.y + cardBox.h, anchorPt.y));
   const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);
@@ -2058,11 +2058,11 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 
 // Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):
 // 1px 50%-opacity dashed straight line + 5px solid circle anchor dot on the line/diamond.
-async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId) {
+async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId, threshold) {
   let ld = existingLeaderId ? await figma.getNodeByIdAsync(existingLeaderId) : null;
   if (!alive(ld)) ld = null;
   const cardBox = alive(cardNode) ? box(cardNode) : null;
-  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, 20) : null;
+  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, threshold != null ? threshold : 36) : null;
   if (!geom) {
     if (ld) { leaderIds.delete(ld.id); ld.remove(); }
     return null;
@@ -3382,8 +3382,8 @@ async function syncDiamondLeader(dia, blk, info) {
   const cb = alive(blk) ? box(blk) : null;
   const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;
   const nextId = alive(blk)
-    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
-    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
+    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId, 48)
+    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId, 48);
   if (nextId !== (info.leaderId || null)) {
     if (nextId) info.leaderId = nextId; else delete info.leaderId;
     spd(dia, DIAMOND_KEY, JSON.stringify(info));
@@ -4886,7 +4886,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '36';
+const ENGINE_VERSION = '37';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

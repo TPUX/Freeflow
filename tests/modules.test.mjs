@@ -513,13 +513,13 @@ test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proxim
   assert.deepEqual({ x: ld.to.x, y: ld.to.y }, { x: 200, y: 200 });
   assert.ok(ld.tangentStart.y < 0 && ld.tangentEnd.y > 0, 'expected smooth vertical S-curve tangents');
 
-  // 3. Branch diamond card docked 10px above a 24x24 diamond uses outer top vertex (dist=10 <= 20) -> no spurious leader
+  // 3. Branch diamond card clearing a top outgoing wire (~30px above diamond) stays within 48px proximity -> no stubby leader
   const { computeDiamondLeaderAnchor } = loadRoutingModule();
   const diaBox = { x: 188, y: 188, w: 24, h: 24 };
-  const dockedCard = { x: 100, y: 108, w: 200, h: 70 }; // bottom=178, 10px above diaBox.y=188
+  const dockedCard = { x: 100, y: 88, w: 200, h: 70 }; // bottom=158, 30px above diaBox.y=188
   const tip = computeDiamondLeaderAnchor(dockedCard, diaBox);
   assert.deepEqual({ x: tip.x, y: tip.y }, { x: 200, y: 188 });
-  assert.equal(computeCalloutLeader(dockedCard, tip, 20), null);
+  assert.equal(computeCalloutLeader(dockedCard, tip, 48), null);
 });
 
 test('Branch Labels: pickNextBranchLabel sequences Yes -> No -> Else with semantic color coupling', () => {

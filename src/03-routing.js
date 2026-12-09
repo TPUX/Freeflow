@@ -1184,7 +1184,7 @@ function computeDiamondLeaderAnchor(cardBox, diamondBox) {
 // Returns null when the card is within Gestalt proximity (<= threshold).
 function computeCalloutLeader(cardBox, anchorPt, threshold) {
   if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
-  const th = threshold != null ? threshold : 20;
+  const th = threshold != null ? threshold : 36;
   const clampedX = Math.max(cardBox.x, Math.min(cardBox.x + cardBox.w, anchorPt.x));
   const clampedY = Math.max(cardBox.y, Math.min(cardBox.y + cardBox.h, anchorPt.y));
   const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);

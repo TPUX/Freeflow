@@ -84,7 +84,7 @@
 | **Label（行内标签）** | `12px / 16px` · `Inter Semi Bold (600)` | `padding: 4px 10px`，单行高 `24px`，`radius: 12px`，`maxW: 64–200px` 随缝隙自适应折行 | 填充 `mix(tone, #1F2124, 0.62)`，`1px` `tone` 描边，纯白文字 | 无 |
 | **Condition（IF 判断卡）** | 正文 `13px / 19px` · `Inter Medium (500)`（`white 92%`）<br>`IF` 徽标 `10px / 14px` · `Inter Semi Bold (600)`（`+6%` 字距） | **严格同心圆 + 平滑曲率（iOS Squircle `cornerSmoothing: 0.6`）**：外圆角 **`16px`** = 内圆角 **`6px`** + 四周等距 **`padding: 10px`**；`itemSpacing: 8px`；自适应宽 **`120–210px`**（短文案不空洞，长文案自动折行）；`IF` 徽标高 `20px`（`padding: 0 7px`） | 卡片底 **`#26272B`** + `1px white 8%` 内描边；`IF` 徽标去双层描边，用 **`tone 15%` 清透底 + 提亮语义色字** | `y: 6, blur: 20, black 32%` |
 | **Branch（菱形分叉）** | 关联卡片同 Condition | 菱形 **`24 × 24px`**，`cornerRadius: 2`，`2px` 描边；卡片距菱形 `10px` | 继承原连线语义色，菱形底 `#1F2124` + `2px tone` 描边 | 卡片同 Condition |
-| **Callout Leader（游离牵引线）** | 无文字 | `Condition` / `Branch` 卡片距固定锚点（计算出的 Label 中心 `d.mid` 或 Branch 菱形中心）**`> 20px`** 时自动生长，`≤ 20px` 自动消失；`Label` 仍贴线不生牵引线 | **`1.25px` 同色 `65%` 透明柔和弧线（`[3, 3]` 细虚线 Cubic Bezier）** + 锚点端实心微圆点（`CIRCLE_FILLED`） | 无 |
+| **Callout Leader（游离牵引线）** | 无文字 | `Condition` 卡距 `d.mid` **`> 36px`**、`Branch` 卡距菱形外顶点 **`> 48px`** 时自动生长，拉回阈值内自动消失（避免短距小尾巴压线）；`Label` 仍贴线不生牵引线 | **`1.25px` 同色 `65%` 透明柔和弧线（`[3, 3]` 细虚线 Cubic Bezier）** + 锚点端实心微圆点（`CIRCLE_FILLED`） | 无 |
 
 ---
 

@@ -128,6 +128,6 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 34;   // 34: fix Branch diamond leader edge-proximity & heal drifted mainBox on refresh
+const RENDER_VERSION = 35;   // 35: raise Callout Leader proximity thresholds (36px Condition / 48px Branch) to prevent stubby leaders
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
