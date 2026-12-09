@@ -2121,11 +2121,12 @@ function makeCaretSvg() {
 function tbActionBtn(parent, opts, data) {
   const o = figma.createFrame();
   o.name = opts.label || opts.name || 'Action';
+  o.resize(10, 24);
   o.layoutMode = 'HORIZONTAL';
   o.primaryAxisSizingMode = 'AUTO';
   o.counterAxisSizingMode = 'FIXED';
-  o.resize(10, 24);
   o.counterAxisAlignItems = 'CENTER';
+  o.clipsContent = false;
   o.itemSpacing = 6;
   o.paddingLeft = opts.padL != null ? opts.padL : 8;
   o.paddingRight = opts.padR != null ? opts.padR : 8;
@@ -2254,7 +2255,8 @@ function tbLayout(parent, items, breaks) {
 async function showTipInner(c, keepMenu) {
   const d = alive(c) ? readData(c) : null;
   if (!d) return;
-  const menu = keepMenu ? tipOpenMenu : null;
+  const sameConnector = alive(tipConnector) && tipConnector.id === c.id;
+  const menu = keepMenu === false ? null : (keepMenu === true || sameConnector ? tipOpenMenu : null);
   const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   const hasLabel = alive(lab);
   const st = Object.assign({}, DEFAULTS, d.style);
@@ -2748,11 +2750,16 @@ async function linkToDiamond(dia, c) {
   return true;
 }
 
-// If the clicked node is (inside) a tooltip option, return { c, style }.
+// If the clicked node is (inside) a tooltip option, return its action payload.
 function tipChoice(n) {
   let p = n;
   while (p && p.type !== 'PAGE') {
-    if (isTip(p)) { try { const td = JSON.parse(gpd(p, TIP_KEY)); if (td.style || td.color || td.pos || td.dashed !== undefined) return td; /* the bar itself has no action */ } catch (e) { return null; } }
+    if (isTip(p)) {
+      try {
+        const td = JSON.parse(gpd(p, TIP_KEY));
+        if (td.toggleMenu || td.presetId || td.removeLabel || td.style || td.color || td.pos || td.dashed !== undefined) return td;
+      } catch (e) { return null; }
+    }
     p = p.parent;
   }
   return null;
@@ -3894,7 +3901,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '19';
+const ENGINE_VERSION = '20';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
