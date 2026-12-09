@@ -194,7 +194,7 @@ async function draw(v) {
     : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
   const off = parentOffset(v.parent);
-  lastSelfDraw.set(v.id, Date.now());
+  ConnectorRepository.markSelfWrite(v.id);
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
@@ -237,7 +237,7 @@ async function draw(v) {
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
-  lastSelfDraw.set(v.id, Date.now());
+  ConnectorRepository.markSelfWrite(v.id);
 
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
@@ -268,7 +268,7 @@ async function draw(v) {
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   d.mainBox = plan.mainBox;
-  connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+  ConnectorRepository.syncChildren(v.id, d);
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -316,7 +316,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let ov = d[key] ? await getNodeCached(d[key]) : null;
   if (!alive(ov)) ov = null;
   if (!segPts || segPts.length < 2) {
-    if (ov) { lastSelfDraw.set(ov.id, Date.now()); overlayIds.delete(ov.id); overlayToConn.delete(ov.id); ov.remove(); }
+    if (ov) { ConnectorRepository.unregisterOverlay(ov.id); ov.remove(); }
     delete d[key];
     return;
   }
@@ -326,13 +326,11 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
     par.appendChild(ov);
     spd(ov, OVERLAY_KEY, v.id);
-    overlayIds.add(ov.id);
-    overlayToConn.set(ov.id, v.id);
+    ConnectorRepository.registerOverlay(ov.id, v.id);
     d[key] = ov.id;
   } else {
     setName(ov, v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)'));
-    overlayIds.add(ov.id);
-    overlayToConn.set(ov.id, v.id);
+    ConnectorRepository.registerOverlay(ov.id, v.id);
     if (ov.parent !== par) {
       par.appendChild(ov);
     } else if (par.children[par.children.length - 1] !== ov) {
@@ -343,7 +341,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
-  lastSelfDraw.set(ov.id, Date.now());
+  ConnectorRepository.markSelfWrite(ov.id);
   setNum(ov, 'x', minX - off.x);
   setNum(ov, 'y', minY - off.y);
 
@@ -360,7 +358,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
   }
-  lastSelfDraw.set(ov.id, Date.now());
+  ConnectorRepository.markSelfWrite(ov.id);
   if (ov.fills.length) ov.fills = [];
   setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(ov, 'strokeWeight', w);
@@ -375,7 +373,7 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
   const cardBox = alive(cardNode) ? box(cardNode) : null;
   const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, threshold != null ? threshold : 36) : null;
   if (!geom) {
-    if (ld) { leaderIds.delete(ld.id); ld.remove(); }
+    if (ld) { ConnectorRepository.unregisterLeader(ld.id); ld.remove(); }
     return null;
   }
   if (!ld) {
@@ -383,9 +381,9 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
     ld.name = 'Leader';
     parent.appendChild(ld);
     spd(ld, LEADER_KEY, ownerId);
-    leaderIds.add(ld.id);
+    ConnectorRepository.registerLeader(ld.id);
   } else {
-    leaderIds.add(ld.id);
+    ConnectorRepository.registerLeader(ld.id);
     if (ld.parent !== parent) parent.appendChild(ld);
   }
   // Keep leader tucked cleanly right underneath the card

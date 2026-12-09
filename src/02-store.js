@@ -311,3 +311,88 @@ function parentOffset(p) {
   return { x: t[0][2], y: t[1][2] };
 }
 
+// ============================================================================
+// Deep Module: ConnectorRepository (Single Seam for node registries, echo guard & cleanup)
+// ============================================================================
+// Keeps connectorIds / overlayIds / overlayToConn / leaderIds / connChildren / lastSelfDraw
+// strictly synchronized so callers never drift or duplicate cleanup logic.
+const ConnectorRepository = {
+  markSelfWrite(id) {
+    if (id) lastSelfDraw.set(id, Date.now());
+  },
+  isSelfWrite(id, windowMs) {
+    if (!id) return false;
+    return Date.now() - (lastSelfDraw.get(id) || 0) < (windowMs != null ? windowMs : 250);
+  },
+  registerOverlay(overlayId, connectorId) {
+    if (!overlayId) return;
+    overlayIds.add(overlayId);
+    if (connectorId) overlayToConn.set(overlayId, connectorId);
+  },
+  unregisterOverlay(overlayId) {
+    if (!overlayId) return;
+    this.markSelfWrite(overlayId);
+    overlayIds.delete(overlayId);
+    overlayToConn.delete(overlayId);
+  },
+  ownerOfOverlay(overlayId) {
+    return overlayId ? (overlayToConn.get(overlayId) || null) : null;
+  },
+  registerLeader(leaderId) {
+    if (leaderId) leaderIds.add(leaderId);
+  },
+  unregisterLeader(leaderId) {
+    if (!leaderId) return;
+    this.markSelfWrite(leaderId);
+    leaderIds.delete(leaderId);
+  },
+  syncChildren(connectorId, d) {
+    if (!connectorId || !d) return;
+    connChildren.set(connectorId, {
+      labelId: d.labelId || null,
+      leaderId: d.leaderId || null,
+      startOverlayId: d.startOverlayId || null,
+      endOverlayId: d.endOverlayId || null
+    });
+  },
+  hasBoxDrifted(v, d, tol) {
+    if (!alive(v) || !d || !Array.isArray(d.mainBox)) return false;
+    const t = tol != null ? tol : 2;
+    const off = parentOffset(v.parent);
+    return Math.abs((off.x + v.x) - d.mainBox[0]) > t ||
+      Math.abs((off.y + v.y) - d.mainBox[1]) > t ||
+      Math.abs(v.width - d.mainBox[2]) > t ||
+      Math.abs(v.height - d.mainBox[3]) > t;
+  },
+  cleanupConnectorArtifacts(connectorId, d) {
+    const ch = connChildren.get(connectorId) || (d ? {
+      labelId: d.labelId || null,
+      leaderId: d.leaderId || null,
+      startOverlayId: d.startOverlayId || null,
+      endOverlayId: d.endOverlayId || null
+    } : null);
+    connChildren.delete(connectorId);
+    connectorIds.delete(connectorId);
+    orphanIds.delete(connectorId);
+    linePts.delete(connectorId);
+    if (batchData) batchData.delete(connectorId);
+    this.markSelfWrite(connectorId);
+    if (!ch) return;
+    if (ch.labelId) {
+      const lid = ch.labelId;
+      labelIds.delete(lid);
+      figma.getNodeByIdAsync(lid).then(l => { if (alive(l)) l.remove(); }).catch(() => {});
+    }
+    if (ch.leaderId) {
+      const ldid = ch.leaderId;
+      this.unregisterLeader(ldid);
+      figma.getNodeByIdAsync(ldid).then(ld => { if (alive(ld)) ld.remove(); }).catch(() => {});
+    }
+    for (const oid of [ch.startOverlayId, ch.endOverlayId]) {
+      if (!oid) continue;
+      this.unregisterOverlay(oid);
+      figma.getNodeByIdAsync(oid).then(ov => { if (alive(ov)) ov.remove(); }).catch(() => {});
+    }
+  }
+};
+

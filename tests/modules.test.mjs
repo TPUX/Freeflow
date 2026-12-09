@@ -606,3 +606,48 @@ test('ConnectorGeometry Seam: enforces 0px split-Z continuity invariant across n
   });
   assert.deepEqual({ kind: vEnd.kind, endOffset: vEnd.endOffset }, { kind: 'end', endOffset: -200 });
 });
+
+test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup strictly synchronized', async () => {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
+  const removed = [];
+  const fakeNodes = new Map([
+    ['lab-1', { id: 'lab-1', removed: false, remove() { this.removed = true; removed.push(this.id); } }],
+    ['ld-1', { id: 'ld-1', removed: false, remove() { this.removed = true; removed.push(this.id); } }],
+    ['ov-s', { id: 'ov-s', removed: false, remove() { this.removed = true; removed.push(this.id); } }],
+    ['ov-e', { id: 'ov-e', removed: false, remove() { this.removed = true; removed.push(this.id); } }]
+  ]);
+  const ctx = { figma: { getNodeByIdAsync: async id => fakeNodes.get(id) || null } };
+  vm.createContext(ctx);
+  vm.runInContext(
+    'const INLINE_PLACEHOLDER = "Press Enter to label…";\n' +
+    cfg + '\n' + store +
+    '\n;this.__exports = { ConnectorRepository, connectorIds, overlayIds, leaderIds, labelIds };',
+    ctx
+  );
+  const { ConnectorRepository, connectorIds, overlayIds, leaderIds, labelIds } = ctx.__exports;
+  connectorIds.add('c-1');
+  labelIds.add('lab-1');
+  ConnectorRepository.registerOverlay('ov-s', 'c-1');
+  ConnectorRepository.registerOverlay('ov-e', 'c-1');
+  ConnectorRepository.registerLeader('ld-1');
+  ConnectorRepository.syncChildren('c-1', { labelId: 'lab-1', leaderId: 'ld-1', startOverlayId: 'ov-s', endOverlayId: 'ov-e' });
+
+  assert.equal(ConnectorRepository.ownerOfOverlay('ov-s'), 'c-1');
+  assert.equal(ConnectorRepository.isSelfWrite('c-1'), false);
+  ConnectorRepository.markSelfWrite('c-1');
+  assert.equal(ConnectorRepository.isSelfWrite('c-1'), true);
+
+  // Box drift detection
+  assert.equal(ConnectorRepository.hasBoxDrifted({ id: 'c-1', removed: false, x: 100, y: 200, width: 300, height: 500, parent: { type: 'PAGE' } }, { mainBox: [100, 200, 300, 824] }), true);
+  assert.equal(ConnectorRepository.hasBoxDrifted({ id: 'c-1', removed: false, x: 100, y: 200, width: 300, height: 824, parent: { type: 'PAGE' } }, { mainBox: [100, 200, 300, 824] }), false);
+
+  // Atomic cleanup removes connector + label + leader + both overlays and clears all registries
+  ConnectorRepository.cleanupConnectorArtifacts('c-1', null);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(connectorIds.has('c-1'), false);
+  assert.equal(overlayIds.has('ov-s'), false);
+  assert.equal(ConnectorRepository.ownerOfOverlay('ov-s'), null);
+  assert.equal(leaderIds.has('ld-1'), false);
+  assert.deepEqual(removed.sort(), ['lab-1', 'ld-1', 'ov-e', 'ov-s']);
+});

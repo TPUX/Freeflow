@@ -449,6 +449,91 @@ function parentOffset(p) {
   return { x: t[0][2], y: t[1][2] };
 }
 
+// ============================================================================
+// Deep Module: ConnectorRepository (Single Seam for node registries, echo guard & cleanup)
+// ============================================================================
+// Keeps connectorIds / overlayIds / overlayToConn / leaderIds / connChildren / lastSelfDraw
+// strictly synchronized so callers never drift or duplicate cleanup logic.
+const ConnectorRepository = {
+  markSelfWrite(id) {
+    if (id) lastSelfDraw.set(id, Date.now());
+  },
+  isSelfWrite(id, windowMs) {
+    if (!id) return false;
+    return Date.now() - (lastSelfDraw.get(id) || 0) < (windowMs != null ? windowMs : 250);
+  },
+  registerOverlay(overlayId, connectorId) {
+    if (!overlayId) return;
+    overlayIds.add(overlayId);
+    if (connectorId) overlayToConn.set(overlayId, connectorId);
+  },
+  unregisterOverlay(overlayId) {
+    if (!overlayId) return;
+    this.markSelfWrite(overlayId);
+    overlayIds.delete(overlayId);
+    overlayToConn.delete(overlayId);
+  },
+  ownerOfOverlay(overlayId) {
+    return overlayId ? (overlayToConn.get(overlayId) || null) : null;
+  },
+  registerLeader(leaderId) {
+    if (leaderId) leaderIds.add(leaderId);
+  },
+  unregisterLeader(leaderId) {
+    if (!leaderId) return;
+    this.markSelfWrite(leaderId);
+    leaderIds.delete(leaderId);
+  },
+  syncChildren(connectorId, d) {
+    if (!connectorId || !d) return;
+    connChildren.set(connectorId, {
+      labelId: d.labelId || null,
+      leaderId: d.leaderId || null,
+      startOverlayId: d.startOverlayId || null,
+      endOverlayId: d.endOverlayId || null
+    });
+  },
+  hasBoxDrifted(v, d, tol) {
+    if (!alive(v) || !d || !Array.isArray(d.mainBox)) return false;
+    const t = tol != null ? tol : 2;
+    const off = parentOffset(v.parent);
+    return Math.abs((off.x + v.x) - d.mainBox[0]) > t ||
+      Math.abs((off.y + v.y) - d.mainBox[1]) > t ||
+      Math.abs(v.width - d.mainBox[2]) > t ||
+      Math.abs(v.height - d.mainBox[3]) > t;
+  },
+  cleanupConnectorArtifacts(connectorId, d) {
+    const ch = connChildren.get(connectorId) || (d ? {
+      labelId: d.labelId || null,
+      leaderId: d.leaderId || null,
+      startOverlayId: d.startOverlayId || null,
+      endOverlayId: d.endOverlayId || null
+    } : null);
+    connChildren.delete(connectorId);
+    connectorIds.delete(connectorId);
+    orphanIds.delete(connectorId);
+    linePts.delete(connectorId);
+    if (batchData) batchData.delete(connectorId);
+    this.markSelfWrite(connectorId);
+    if (!ch) return;
+    if (ch.labelId) {
+      const lid = ch.labelId;
+      labelIds.delete(lid);
+      figma.getNodeByIdAsync(lid).then(l => { if (alive(l)) l.remove(); }).catch(() => {});
+    }
+    if (ch.leaderId) {
+      const ldid = ch.leaderId;
+      this.unregisterLeader(ldid);
+      figma.getNodeByIdAsync(ldid).then(ld => { if (alive(ld)) ld.remove(); }).catch(() => {});
+    }
+    for (const oid of [ch.startOverlayId, ch.endOverlayId]) {
+      if (!oid) continue;
+      this.unregisterOverlay(oid);
+      figma.getNodeByIdAsync(oid).then(ov => { if (alive(ov)) ov.remove(); }).catch(() => {});
+    }
+  }
+};
+
 // === MODULE: src/03-routing.js ===
 // ---------- routing ----------
 // Connectors always attach at the midpoint of a side: left, top, right or bottom center.
@@ -2025,7 +2110,7 @@ async function draw(v) {
     : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
   const off = parentOffset(v.parent);
-  lastSelfDraw.set(v.id, Date.now());
+  ConnectorRepository.markSelfWrite(v.id);
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
@@ -2068,7 +2153,7 @@ async function draw(v) {
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
-  lastSelfDraw.set(v.id, Date.now());
+  ConnectorRepository.markSelfWrite(v.id);
 
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
@@ -2099,7 +2184,7 @@ async function draw(v) {
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   d.mainBox = plan.mainBox;
-  connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+  ConnectorRepository.syncChildren(v.id, d);
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -2147,7 +2232,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let ov = d[key] ? await getNodeCached(d[key]) : null;
   if (!alive(ov)) ov = null;
   if (!segPts || segPts.length < 2) {
-    if (ov) { lastSelfDraw.set(ov.id, Date.now()); overlayIds.delete(ov.id); overlayToConn.delete(ov.id); ov.remove(); }
+    if (ov) { ConnectorRepository.unregisterOverlay(ov.id); ov.remove(); }
     delete d[key];
     return;
   }
@@ -2157,13 +2242,11 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
     par.appendChild(ov);
     spd(ov, OVERLAY_KEY, v.id);
-    overlayIds.add(ov.id);
-    overlayToConn.set(ov.id, v.id);
+    ConnectorRepository.registerOverlay(ov.id, v.id);
     d[key] = ov.id;
   } else {
     setName(ov, v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)'));
-    overlayIds.add(ov.id);
-    overlayToConn.set(ov.id, v.id);
+    ConnectorRepository.registerOverlay(ov.id, v.id);
     if (ov.parent !== par) {
       par.appendChild(ov);
     } else if (par.children[par.children.length - 1] !== ov) {
@@ -2174,7 +2257,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
-  lastSelfDraw.set(ov.id, Date.now());
+  ConnectorRepository.markSelfWrite(ov.id);
   setNum(ov, 'x', minX - off.x);
   setNum(ov, 'y', minY - off.y);
 
@@ -2191,7 +2274,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
   }
-  lastSelfDraw.set(ov.id, Date.now());
+  ConnectorRepository.markSelfWrite(ov.id);
   if (ov.fills.length) ov.fills = [];
   setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(ov, 'strokeWeight', w);
@@ -2206,7 +2289,7 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
   const cardBox = alive(cardNode) ? box(cardNode) : null;
   const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, threshold != null ? threshold : 36) : null;
   if (!geom) {
-    if (ld) { leaderIds.delete(ld.id); ld.remove(); }
+    if (ld) { ConnectorRepository.unregisterLeader(ld.id); ld.remove(); }
     return null;
   }
   if (!ld) {
@@ -2214,9 +2297,9 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
     ld.name = 'Leader';
     parent.appendChild(ld);
     spd(ld, LEADER_KEY, ownerId);
-    leaderIds.add(ld.id);
+    ConnectorRepository.registerLeader(ld.id);
   } else {
-    leaderIds.add(ld.id);
+    ConnectorRepository.registerLeader(ld.id);
     if (ld.parent !== parent) parent.appendChild(ld);
   }
   // Keep leader tucked cleanly right underneath the card
@@ -3878,29 +3961,8 @@ async function handleMissing(v, d, a, b) {
 }
 
 function removeConnector(v, d) {
-  linePts.delete(v.id);
   d = d || readData(v);
-  if (batchData) batchData.delete(v.id);
-  connChildren.delete(v.id);
-  lastSelfDraw.set(v.id, Date.now());
-  if (d && d.labelId) {
-    figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
-  }
-  if (d && d.leaderId) {
-    leaderIds.delete(d.leaderId);
-    figma.getNodeByIdAsync(d.leaderId).then(ld => { if (alive(ld)) ld.remove(); });
-  }
-  if (d) {
-    for (const k of ['startOverlayId', 'endOverlayId']) {
-      if (d[k]) {
-        lastSelfDraw.set(d[k], Date.now());
-        overlayIds.delete(d[k]);
-        overlayToConn.delete(d[k]);
-        figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
-      }
-    }
-  }
-  connectorIds.delete(v.id); orphanIds.delete(v.id);
+  ConnectorRepository.cleanupConnectorArtifacts(v.id, d);
   if (alive(v)) v.remove();
 }
 
@@ -4164,14 +4226,13 @@ function scanPage() {
   cons.forEach(n => {
     const d = readData(n);
     if (d && d.pts) linePts.set(n.id, d.pts);
-    if (d) connChildren.set(n.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+    if (d) ConnectorRepository.syncChildren(n.id, d);
   });
   overlayToConn.clear();
+  overlayIds = new Set();
   try {
-    const ovs = tagged(page, OVERLAY_KEY);
-    overlayIds = new Set(ovs.map(n => n.id));
-    ovs.forEach(n => { const owner = gpd(n, OVERLAY_KEY); if (owner) overlayToConn.set(n.id, owner); });
-  } catch (e) { overlayIds = new Set(); }
+    tagged(page, OVERLAY_KEY).forEach(n => ConnectorRepository.registerOverlay(n.id, gpd(n, OVERLAY_KEY)));
+  } catch (e) { /* ignore */ }
   try { leaderIds = new Set(tagged(page, LEADER_KEY).map(n => n.id)); } catch (e) { leaderIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
   try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
@@ -4310,14 +4371,7 @@ async function refreshChanged(full = true) {
       }
       if (d.orphanSince) { await draw(v); continue; }   // its end came back (e.g. undo)
       if (!d.fa || !d.fb) { d.fa = fingerprint(a); d.fb = fingerprint(b); writeData(v, d); }
-      const offV = parentOffset(v.parent);
-      const boxDrifted = Array.isArray(d.mainBox) && (
-        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
-        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
-        Math.abs(v.width - d.mainBox[2]) > 2 ||
-        Math.abs(v.height - d.mainBox[3]) > 2
-      );
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) {
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || ConnectorRepository.hasBoxDrifted(v, d)) {
         moved.push(v);
         if (diamondIds.has(d.from)) dias.add(d.from);
         if (diamondIds.has(d.to)) dias.add(d.to);
@@ -4330,14 +4384,7 @@ async function refreshChanged(full = true) {
       const d = readData(v); if (!d) continue;
       const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
-      const offV = parentOffset(v.parent);
-      const boxDrifted = Array.isArray(d.mainBox) && (
-        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
-        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
-        Math.abs(v.width - d.mainBox[2]) > 2 ||
-        Math.abs(v.height - d.mainBox[3]) > 2
-      );
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) await draw(v);   // the diamond pass may have drawn it already
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || ConnectorRepository.hasBoxDrifted(v, d)) await draw(v);   // the diamond pass may have drawn it already
     }
   } catch (e) {
     console.error('Freeflow refresh error', e);
@@ -4421,28 +4468,13 @@ function onNodeChange(e) {
   // sections around them) matter. Fills, text, plugin data, images, library updates, and
   // Freeflow's own labels, pills and diamond styling are ignored.
   let hit = false;
-  const now = Date.now();
   for (const c of e.nodeChanges) {
     if (labelIds.has(c.id) || tipIds.has(c.id) || leaderIds.has(c.id)) continue;
     // Detect designer manual edits / deletes on connector vectors
     if (connectorIds.has(c.id)) {
-      if (now - (lastSelfDraw.get(c.id) || 0) < 250) continue;
+      if (ConnectorRepository.isSelfWrite(c.id)) continue;
       if (c.type === 'DELETE') {
-        const ch = connChildren.get(c.id);
-        connChildren.delete(c.id);
-        connectorIds.delete(c.id);
-        linePts.delete(c.id);
-        if (ch) {
-          if (ch.labelId) figma.getNodeByIdAsync(ch.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(ch.labelId); }).catch(() => {});
-          if (ch.leaderId) { leaderIds.delete(ch.leaderId); figma.getNodeByIdAsync(ch.leaderId).then(ld => { if (alive(ld)) ld.remove(); }).catch(() => {}); }
-          for (const oid of [ch.startOverlayId, ch.endOverlayId]) {
-            if (!oid) continue;
-            lastSelfDraw.set(oid, now);
-            overlayIds.delete(oid);
-            overlayToConn.delete(oid);
-            figma.getNodeByIdAsync(oid).then(ov => { if (alive(ov)) ov.remove(); }).catch(() => {});
-          }
-        }
+        ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
       if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(p => VECTOR_EDIT_PROPS.has(p))) {
@@ -4453,11 +4485,10 @@ function onNodeChange(e) {
     }
     // Detect accidental move/resize/delete of front-layer inner end overlays → self-heal immediately
     if (overlayIds.has(c.id)) {
-      if (now - (lastSelfDraw.get(c.id) || 0) < 250) continue;
-      const ownerId = overlayToConn.get(c.id);
+      if (ConnectorRepository.isSelfWrite(c.id)) continue;
+      const ownerId = ConnectorRepository.ownerOfOverlay(c.id);
       if (c.type === 'DELETE') {
-        overlayIds.delete(c.id);
-        overlayToConn.delete(c.id);
+        ConnectorRepository.unregisterOverlay(c.id);
         if (ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
       } else if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(p => VECTOR_EDIT_PROPS.has(p))) {
         if (ownerId && connectorIds.has(ownerId)) { pendingHealIds.add(ownerId); hit = true; }
@@ -5017,7 +5048,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '39';
+const ENGINE_VERSION = '40';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {
