@@ -78,6 +78,7 @@ let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (ligh
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
 let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
+let deletedEndpointConnectors = new Set();
 const overlayProjections = new Map(); // overlay ID → last projected geometry
 const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
 const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'size', 'relativeTransform', 'rotation', 'vectorNetwork']);
@@ -361,6 +362,20 @@ const ConnectorRepository = {
       endOverlayId: d.endOverlayId || null
     });
   },
+  noteEndpointDeletion(ids) {
+    ids.forEach(id => deletedEndpointConnectors.add(id));
+  },
+  takeEndpointDeletions() {
+    const ids = deletedEndpointConnectors;
+    deletedEndpointConnectors = new Set();
+    return ids;
+  },
+  hasMissingArtifacts(id, d) {
+    return (d.startOverlayId && this.ownerOfOverlay(d.startOverlayId) !== id) ||
+      (d.endOverlayId && this.ownerOfOverlay(d.endOverlayId) !== id) ||
+      !!(d.labelId && !labelIds.has(d.labelId)) ||
+      !!(d.leaderId && !leaderIds.has(d.leaderId));
+  },
   hasBoxDrifted(v, d, tol) {
     if (!alive(v) || !d || !Array.isArray(d.mainBox)) return false;
     const t = tol != null ? tol : 2;
@@ -380,6 +395,7 @@ const ConnectorRepository = {
     connChildren.delete(connectorId);
     connectorIds.delete(connectorId);
     orphanIds.delete(connectorId);
+    deletedEndpointConnectors.delete(connectorId);
     linePts.delete(connectorId);
     if (batchData) batchData.delete(connectorId);
     if (!ch) return;

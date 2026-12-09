@@ -675,10 +675,19 @@ test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup
   assert.equal(ConnectorRepository.hasBoxDrifted({ id: 'c-1', removed: false, x: 100, y: 200, width: 300, height: 500, parent: { type: 'PAGE' } }, { mainBox: [100, 200, 300, 824] }), true);
   assert.equal(ConnectorRepository.hasBoxDrifted({ id: 'c-1', removed: false, x: 100, y: 200, width: 300, height: 824, parent: { type: 'PAGE' } }, { mainBox: [100, 200, 300, 824] }), false);
 
+  ConnectorRepository.noteEndpointDeletion(new Set(['c-1']));
+  assert.equal(ConnectorRepository.takeEndpointDeletions().has('c-1'), true);
+  assert.equal(ConnectorRepository.takeEndpointDeletions().size, 0);
+
+  const restored = { labelId: 'lab-1', startOverlayId: 'ov-s', endOverlayId: 'ov-e', leaderId: 'ld-1' };
+  assert.equal(ConnectorRepository.hasMissingArtifacts('c-1', restored), false);
+  assert.equal(ConnectorRepository.hasMissingArtifacts('restored-id', restored), true);
+
   // Atomic cleanup removes connector + label + leader + both overlays and clears all registries
   ConnectorRepository.cleanupConnectorArtifacts('c-1', null);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(connectorIds.has('c-1'), false);
+  assert.equal(ConnectorRepository.hasMissingArtifacts('c-1', restored), true);
   assert.equal(overlayIds.has('ov-s'), false);
   assert.equal(ConnectorRepository.ownerOfOverlay('ov-s'), null);
   assert.equal(leaderIds.has('ld-1'), false);
@@ -750,4 +759,23 @@ test('CanvasRenderer Seam: dragging a callout into another frame preserves its c
   assert.equal(card.parent, ownerParent);
   assert.equal(card.x, 271);
   assert.equal(card.y, 322);
+});
+
+test('endpoint lifecycle seam: deleting a known endpoint removes its connector when no replacement exists', async () => {
+  const line = { id: 'connector' };
+  const endpoint = { id: 'live-end' };
+  const data = { from: 'missing-end', to: endpoint.id };
+  const removed = [];
+  const ctx = { alive: Boolean, box: () => ({}), orphanIds: new Set(),
+    writeData: () => {}, setTimeout: () => {}
+  };
+  vm.createContext(ctx);
+  const controller = fs.readFileSync(path.join(root, 'src/07-controller.js'), 'utf8');
+  vm.runInContext(controller.slice(0, controller.indexOf('// ---------- connector ops ----------')), ctx);
+  ctx.relocate = () => null;
+  ctx.removeConnector = (node, saved) => removed.push([node, saved]);
+  ctx.setConnectorHidden = async () => {};
+  await ctx.handleMissing(line, data, null, endpoint, true);
+  assert.deepEqual(removed, [[line, data]]);
+  assert.equal(data.orphanSince, undefined);
 });

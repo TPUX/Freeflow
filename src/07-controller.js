@@ -51,6 +51,8 @@ async function setConnectorHidden(v, d, hidden) {
   v.visible = !hidden;
   const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (alive(lab)) lab.visible = !hidden;
+  const leader = d.leaderId ? await figma.getNodeByIdAsync(d.leaderId) : null;
+  if (alive(leader)) leader.visible = !hidden;
   for (const k of ['startOverlayId', 'endOverlayId']) {
     const ov = d[k] ? await figma.getNodeByIdAsync(d[k]) : null;
     if (alive(ov)) {
@@ -60,7 +62,7 @@ async function setConnectorHidden(v, d, hidden) {
   }
 }
 // An end of line `v` is gone: reattach it, or wait hidden for a replacement, then give up.
-async function handleMissing(v, d, a, b) {
+async function handleMissing(v, d, a, b, endpointDeleted = false) {
   const aOk = alive(a) && box(a), bOk = alive(b) && box(b);
   const avoid = new Set([d.from, d.to]);
   const na = aOk ? a : relocate(d.fa, avoid);
@@ -73,6 +75,10 @@ async function handleMissing(v, d, a, b) {
     await setConnectorHidden(v, d, false);
     await draw(v);
     return true;
+  }
+  if (endpointDeleted) {
+    removeConnector(v, d);
+    return false;
   }
   if (!d.orphanSince) {
     d.orphanSince = Date.now();
@@ -433,6 +439,7 @@ async function refreshChanged(full = true) {
     pendingManualEditIds = new Set();
     const healIds = Array.from(pendingHealIds);
     pendingHealIds = new Set();
+    const endpointDeletions = ConnectorRepository.takeEndpointDeletions();
     const dias = pendingDiamonds; pendingDiamonds = new Set();
     const moved = [];
 
@@ -492,10 +499,13 @@ async function refreshChanged(full = true) {
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) {
         if (diamondIds.has(d.from) && !alive(a)) dias.add(d.from);
         if (diamondIds.has(d.to) && !alive(b)) dias.add(d.to);
-        if (!dias.has(d.from) && !dias.has(d.to)) await handleMissing(v, d, a, b);
+        if (!dias.has(d.from) && !dias.has(d.to)) await handleMissing(v, d, a, b, endpointDeletions.has(v.id));
         continue;
       }
-      if (d.orphanSince) { await draw(v); continue; }   // its end came back (e.g. undo)
+      if (d.orphanSince || (checkAll && ConnectorRepository.hasMissingArtifacts(v.id, d))) {
+        await draw(v);
+        continue;
+      }   // its end came back (e.g. undo)
       if (!d.fa || !d.fb) { d.fa = fingerprint(a); d.fb = fingerprint(b); writeData(v, d); }
       if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || ConnectorRepository.hasBoxDrifted(v, d)) {
         moved.push(v);
@@ -651,7 +661,11 @@ function onNodeChange(e) {
       try { const par = c.node && c.node.parent, ps = par && endIndex.get(par.id); if (ps && par.layoutMode && par.layoutMode !== 'NONE') { ps.forEach(id => pendingIds.add(id)); hit = true; } } catch (err) { /* ignore */ }
     } else if (c.type === 'DELETE') {
       const cs = endIndex.get(c.id);
-      if (cs) { cs.forEach(id => pendingIds.add(id)); hit = true; }
+      if (cs) {
+        ConnectorRepository.noteEndpointDeletion(cs);
+        cs.forEach(id => pendingIds.add(id));
+        hit = true;
+      }
       if (diamondIds.has(c.id)) { pendingDiamonds.add(c.id); hit = true; }
     } else if (c.type === 'CREATE') {
       const cs = endIndex.get(c.id);   // undo brought an end back
