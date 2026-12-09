@@ -24,7 +24,7 @@ function freeflowEngine(FREEFLOW_API) {
 
 const footer = `}
 
-const ENGINE_VERSION = '5';
+const ENGINE_VERSION = '6';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

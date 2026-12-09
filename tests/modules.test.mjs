@@ -98,6 +98,29 @@ test('RoutingModule: pickVisibleLabelPoint places label in visible inter-frame g
   assert.equal(pt.y, 300);
 });
 
+test('RoutingModule: visible-gap bend keeps vertical bend outside middle frame and offsets parallel same-height lanes', () => {
+  const { route } = loadRoutingModule();
+  const F1 = { x: 0, y: 0, w: 300, h: 600 };
+  const F2 = { x: 400, y: 0, w: 300, h: 600 }; // middle frame at x=400..700
+  const F3 = { x: 800, y: 0, w: 300, h: 600 };
+  const A = { x: 100, y: 200, w: 120, h: 80 }; // center y=240
+  const B = { x: 850, y: 360, w: 40, h: 120 }; // center y=420
+
+  // 1. No underground bend: vertical stem must fall in visible gap [300..400], NOT inside F2 [400..700]
+  const s1 = { path: 'elbow', startSide: 'right', endSide: 'left', _directFrames: [F2] };
+  const r1 = route(A, B, s1, F1, F3, null, []);
+  const bendVerts = r1.verts.filter((p, i) => i > 0 && i < r1.verts.length - 1);
+  assert.equal(bendVerts.length >= 2, true);
+  assert.equal(bendVerts[0].x > 300 && bendVerts[0].x < 400, true, `Expected bend in [300..400], got ${bendVerts[0].x}`);
+  // Entering and exiting F2 at exact same collinear Y (420)
+  assert.equal(bendVerts[1].y, 420);
+
+  // 2. Parallel lane offset: when another horizontal line already occupies y=420 across x=350..800, offset by 12px
+  const existing = [[{ x: 350, y: 420 }, { x: 800, y: 420 }]];
+  const r2 = route(A, B, s1, F1, F3, null, existing);
+  assert.equal(r2.verts.some(p => p.y === 432 || p.y === 408), true, 'Expected 12px parallel lane offset');
+});
+
 test('InlineLabelSessionModule: enforces empty/untouched placeholder auto-delete invariant across all exit paths', async () => {
   const { createInlineLabelSession, INLINE_PLACEHOLDER } = loadLabelSessionFactory();
 

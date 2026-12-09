@@ -120,10 +120,11 @@ async function draw(v) {
   s._o0 = slotA.off; s._o3 = slotB.off;
   const others = [];
   const useAvoid = s.routing === 'avoid';
-  if (s.path === 'elbow' && useAvoid) linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
+  if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
-  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, useAvoid ? others : null);
+  s._directFrames = frameObstacles;
+  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
   // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames
   const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
