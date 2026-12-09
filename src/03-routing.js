@@ -1161,8 +1161,9 @@ function nearestPointOnPolyline(pts, P) {
   return best;
 }
 
-// Pure helper: compute a subtle Callout Leader segment from a detached Condition/Branch card to its
-// anchor point on the connector/diamond. Returns null when the card is within Gestalt proximity (<= threshold).
+// Pure helper: compute a graceful cubic-Bezier Callout Leader from a detached Condition/Branch card
+// to its fixed anchor point (d.mid on the connector's visible straight segment, or Branch diamond center).
+// Returns null when the card is within Gestalt proximity (<= threshold).
 function computeCalloutLeader(cardBox, anchorPt, threshold) {
   if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
   const th = threshold != null ? threshold : 20;
@@ -1171,24 +1172,32 @@ function computeCalloutLeader(cardBox, anchorPt, threshold) {
   const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);
   if (dist <= th) return null;
 
-  // Exit cleanly from a flat edge inset 12px from the card's rounded corners
-  const insetX = Math.min(12, cardBox.w / 3);
-  const insetY = Math.min(12, cardBox.h / 3);
+  // Exit from the center of the card's facing edge so the curve arcs naturally to the fixed anchor point
   const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
   const dx = anchorPt.x - cx, dy = anchorPt.y - cy;
   const outsideX = anchorPt.x < cardBox.x || anchorPt.x > cardBox.x + cardBox.w;
   const outsideY = anchorPt.y < cardBox.y || anchorPt.y > cardBox.y + cardBox.h;
-  let fx, fy;
+  let fx, fy, nx = 0, ny = 0;
   if (outsideY && (!outsideX || Math.abs(dy) / cardBox.h >= Math.abs(dx) / cardBox.w)) {
-    fy = dy < 0 ? cardBox.y : cardBox.y + cardBox.h;
-    fx = Math.max(cardBox.x + insetX, Math.min(cardBox.x + cardBox.w - insetX, anchorPt.x));
+    ny = dy < 0 ? -1 : 1;
+    fy = ny < 0 ? cardBox.y : cardBox.y + cardBox.h;
+    fx = cx;
   } else {
-    fx = dx < 0 ? cardBox.x : cardBox.x + cardBox.w;
-    fy = Math.max(cardBox.y + insetY, Math.min(cardBox.y + cardBox.h - insetY, anchorPt.y));
+    nx = dx < 0 ? -1 : 1;
+    fx = nx < 0 ? cardBox.x : cardBox.x + cardBox.w;
+    fy = cy;
   }
+  const spanX = anchorPt.x - fx, spanY = anchorPt.y - fy;
+  const along = nx !== 0 ? Math.abs(spanX) : Math.abs(spanY);
+  const k = Math.min(along * 0.55, Math.max(18, Math.min(Math.hypot(spanX, spanY) * 0.45, 80)));
+  // Smooth S-curve tangents aligned with the facing edge normal
+  const tangentStart = { x: Math.round(nx * k * 10) / 10, y: Math.round(ny * k * 10) / 10 };
+  const tangentEnd = { x: Math.round(-nx * k * 10) / 10, y: Math.round(-ny * k * 10) / 10 };
   return {
     from: { x: Math.round(fx * 10) / 10, y: Math.round(fy * 10) / 10 },
     to: { x: Math.round(anchorPt.x * 10) / 10, y: Math.round(anchorPt.y * 10) / 10 },
+    tangentStart,
+    tangentEnd,
     dist: Math.round(dist * 10) / 10
   };
 }

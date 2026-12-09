@@ -504,12 +504,12 @@ test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proxim
   const pNear = nearestPointOnPolyline(pts, { x: 200, y: 153 });
   assert.equal(computeCalloutLeader(nearCard, pNear, 20), null);
 
-  // 2. Detached card dragged 60px above line -> clean straight leader from card bottom edge to line anchor
-  const farCard = { x: 100, y: 70, w: 200, h: 70 }; // bottom = 140, dist = 60
-  const pFar = nearestPointOnPolyline(pts, { x: 200, y: 105 });
-  const ld = computeCalloutLeader(farCard, pFar, 20);
+  // 2. Detached card dragged 60px below & offset horizontally from fixed label center -> smooth cubic Bezier leader
+  const farCard = { x: 140, y: 260, w: 200, h: 70 }; // top edge = 260, center x = 240
+  const labelMid = { x: 200, y: 200 };
+  const ld = computeCalloutLeader(farCard, labelMid, 20);
   assert.ok(ld !== null);
-  assert.deepEqual({ x: ld.from.x, y: ld.from.y }, { x: 200, y: 140 });
+  assert.deepEqual({ x: ld.from.x, y: ld.from.y }, { x: 240, y: 260 });
   assert.deepEqual({ x: ld.to.x, y: ld.to.y }, { x: 200, y: 200 });
-  assert.equal(ld.dist, 60);
+  assert.ok(ld.tangentStart.y < 0 && ld.tangentEnd.y > 0, 'expected smooth vertical S-curve tangents');
 });

@@ -101,7 +101,7 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 29;   // 29: split-button + Add vertical menu & automatic callout leader for detached Condition/Branch cards
+const RENDER_VERSION = 30;   // 30: smooth Bezier callout leader anchored cleanly to computed label center (d.mid)
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1582,8 +1582,9 @@ function nearestPointOnPolyline(pts, P) {
   return best;
 }
 
-// Pure helper: compute a subtle Callout Leader segment from a detached Condition/Branch card to its
-// anchor point on the connector/diamond. Returns null when the card is within Gestalt proximity (<= threshold).
+// Pure helper: compute a graceful cubic-Bezier Callout Leader from a detached Condition/Branch card
+// to its fixed anchor point (d.mid on the connector's visible straight segment, or Branch diamond center).
+// Returns null when the card is within Gestalt proximity (<= threshold).
 function computeCalloutLeader(cardBox, anchorPt, threshold) {
   if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
   const th = threshold != null ? threshold : 20;
@@ -1592,24 +1593,32 @@ function computeCalloutLeader(cardBox, anchorPt, threshold) {
   const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);
   if (dist <= th) return null;
 
-  // Exit cleanly from a flat edge inset 12px from the card's rounded corners
-  const insetX = Math.min(12, cardBox.w / 3);
-  const insetY = Math.min(12, cardBox.h / 3);
+  // Exit from the center of the card's facing edge so the curve arcs naturally to the fixed anchor point
   const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
   const dx = anchorPt.x - cx, dy = anchorPt.y - cy;
   const outsideX = anchorPt.x < cardBox.x || anchorPt.x > cardBox.x + cardBox.w;
   const outsideY = anchorPt.y < cardBox.y || anchorPt.y > cardBox.y + cardBox.h;
-  let fx, fy;
+  let fx, fy, nx = 0, ny = 0;
   if (outsideY && (!outsideX || Math.abs(dy) / cardBox.h >= Math.abs(dx) / cardBox.w)) {
-    fy = dy < 0 ? cardBox.y : cardBox.y + cardBox.h;
-    fx = Math.max(cardBox.x + insetX, Math.min(cardBox.x + cardBox.w - insetX, anchorPt.x));
+    ny = dy < 0 ? -1 : 1;
+    fy = ny < 0 ? cardBox.y : cardBox.y + cardBox.h;
+    fx = cx;
   } else {
-    fx = dx < 0 ? cardBox.x : cardBox.x + cardBox.w;
-    fy = Math.max(cardBox.y + insetY, Math.min(cardBox.y + cardBox.h - insetY, anchorPt.y));
+    nx = dx < 0 ? -1 : 1;
+    fx = nx < 0 ? cardBox.x : cardBox.x + cardBox.w;
+    fy = cy;
   }
+  const spanX = anchorPt.x - fx, spanY = anchorPt.y - fy;
+  const along = nx !== 0 ? Math.abs(spanX) : Math.abs(spanY);
+  const k = Math.min(along * 0.55, Math.max(18, Math.min(Math.hypot(spanX, spanY) * 0.45, 80)));
+  // Smooth S-curve tangents aligned with the facing edge normal
+  const tangentStart = { x: Math.round(nx * k * 10) / 10, y: Math.round(ny * k * 10) / 10 };
+  const tangentEnd = { x: Math.round(-nx * k * 10) / 10, y: Math.round(-ny * k * 10) / 10 };
   return {
     from: { x: Math.round(fx * 10) / 10, y: Math.round(fy * 10) / 10 },
     to: { x: Math.round(anchorPt.x * 10) / 10, y: Math.round(anchorPt.y * 10) / 10 },
+    tangentStart,
+    tangentEnd,
     dist: Math.round(dist * 10) / 10
   };
 }
@@ -2035,16 +2044,22 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
     { x: geom.from.x - minX, y: geom.from.y - minY, strokeCap: 'NONE', strokeJoin: 'ROUND', cornerRadius: 0 },
     { x: geom.to.x - minX, y: geom.to.y - minY, strokeCap: 'CIRCLE_FILLED', strokeJoin: 'ROUND', cornerRadius: 0 }
   ];
+  const seg = {
+    start: 0,
+    end: 1,
+    tangentStart: geom.tangentStart || { x: 0, y: 0 },
+    tangentEnd: geom.tangentEnd || { x: 0, y: 0 }
+  };
   try {
-    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [seg], regions: [] });
   } catch (e) {
     verts[1].strokeCap = 'ROUND';
-    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [seg], regions: [] });
   }
   if (ld.fills.length) ld.fills = [];
   const rgb = hexToRgb(toneHex || IF_TAG);
-  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.5 }]);
-  setNum(ld, 'strokeWeight', 1);
+  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.65 }]);
+  setNum(ld, 'strokeWeight', 1.25);
   setDash(ld, [3, 3]);
   return ld.id;
 }
@@ -2055,12 +2070,9 @@ async function syncBlockLeaderLive(lab) {
   if (!cid) return;
   const v = await figma.getNodeByIdAsync(cid);
   const d = alive(v) ? readData(v) : null;
-  if (!d || !Array.isArray(d.pts) || d.pts.length < 2) return;
-  const cb = box(lab);
-  if (!cb) return;
-  const near = nearestPointOnPolyline(d.pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 });
+  if (!d || !d.mid) return;
   const tone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
-  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, near, tone, d.leaderId);
+  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, d.mid, tone, d.leaderId);
   if (nextId !== (d.leaderId || null)) {
     if (nextId) d.leaderId = nextId; else delete d.leaderId;
     writeData(v, d);
@@ -2199,10 +2211,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   if (want === 'block' && !created && !realign) {
     anchorLabelGrowth(lab);
     d.labelLast = centerOf(lab);
-    if (pts) {
-      const cb = box(lab);
-      const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
-      const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+    if (mid) {
+      const nextLd = await syncCalloutLeader(v.id, parent, lab, mid, s.tone || s.color, d.leaderId);
       if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
     }
     writeData(v, d);
@@ -2258,10 +2268,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
   { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
   d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
-  if (want === 'block' && pts) {
-    const cb = box(lab);
-    const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
-    const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+  if (want === 'block' && mid) {
+    const nextLd = await syncCalloutLeader(v.id, parent, lab, mid, s.tone || s.color, d.leaderId);
     if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
   } else if (d.leaderId) {
     const ld = await figma.getNodeByIdAsync(d.leaderId);
@@ -4689,7 +4697,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '31';
+const ENGINE_VERSION = '32';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

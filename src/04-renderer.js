@@ -418,16 +418,22 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
     { x: geom.from.x - minX, y: geom.from.y - minY, strokeCap: 'NONE', strokeJoin: 'ROUND', cornerRadius: 0 },
     { x: geom.to.x - minX, y: geom.to.y - minY, strokeCap: 'CIRCLE_FILLED', strokeJoin: 'ROUND', cornerRadius: 0 }
   ];
+  const seg = {
+    start: 0,
+    end: 1,
+    tangentStart: geom.tangentStart || { x: 0, y: 0 },
+    tangentEnd: geom.tangentEnd || { x: 0, y: 0 }
+  };
   try {
-    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [seg], regions: [] });
   } catch (e) {
     verts[1].strokeCap = 'ROUND';
-    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [seg], regions: [] });
   }
   if (ld.fills.length) ld.fills = [];
   const rgb = hexToRgb(toneHex || IF_TAG);
-  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.5 }]);
-  setNum(ld, 'strokeWeight', 1);
+  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.65 }]);
+  setNum(ld, 'strokeWeight', 1.25);
   setDash(ld, [3, 3]);
   return ld.id;
 }
@@ -438,12 +444,9 @@ async function syncBlockLeaderLive(lab) {
   if (!cid) return;
   const v = await figma.getNodeByIdAsync(cid);
   const d = alive(v) ? readData(v) : null;
-  if (!d || !Array.isArray(d.pts) || d.pts.length < 2) return;
-  const cb = box(lab);
-  if (!cb) return;
-  const near = nearestPointOnPolyline(d.pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 });
+  if (!d || !d.mid) return;
   const tone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
-  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, near, tone, d.leaderId);
+  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, d.mid, tone, d.leaderId);
   if (nextId !== (d.leaderId || null)) {
     if (nextId) d.leaderId = nextId; else delete d.leaderId;
     writeData(v, d);
@@ -582,10 +585,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   if (want === 'block' && !created && !realign) {
     anchorLabelGrowth(lab);
     d.labelLast = centerOf(lab);
-    if (pts) {
-      const cb = box(lab);
-      const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
-      const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+    if (mid) {
+      const nextLd = await syncCalloutLeader(v.id, parent, lab, mid, s.tone || s.color, d.leaderId);
       if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
     }
     writeData(v, d);
@@ -641,10 +642,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
   { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
   d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
-  if (want === 'block' && pts) {
-    const cb = box(lab);
-    const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
-    const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+  if (want === 'block' && mid) {
+    const nextLd = await syncCalloutLeader(v.id, parent, lab, mid, s.tone || s.color, d.leaderId);
     if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
   } else if (d.leaderId) {
     const ld = await figma.getNodeByIdAsync(d.leaderId);
