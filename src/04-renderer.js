@@ -128,7 +128,7 @@ async function draw(v) {
 
   // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames
   const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
-    ? pickVisibleLabelPoint(g.verts, frameObstacles.concat([EA, EB]))
+    ? pickVisibleLabelPoint(g.verts, frameObstacles.concat([EA, EB]), s.radius)
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
@@ -309,6 +309,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
+  const labelSegW = labelAnchor ? labelAnchor.segWidth : 0;
   let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
@@ -398,8 +399,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   if (want === 'chip') {
     const innerChip = lab.type === 'GROUP' ? lab.children[0] : lab;
     const isPh = !!(d.isPlaceholder && (text === INLINE_PLACEHOLDER || text === PLACEHOLDER));
-    const maxW = computeChipMaxWidth(labelGapW);
-    const maxTextW = Math.max(80, maxW - 20);
+    const maxW = computeChipMaxWidth(labelSegW, labelGapW);
+    const maxTextW = Math.max(44, maxW - 20);
     if (innerChip) {
       setNum(innerChip, 'cornerRadius', 12);
       setNum(innerChip, 'opacity', isPh ? 0.82 : 1);
@@ -464,11 +465,13 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     if (inner && inner.layoutMode !== 'NONE' && inner.primaryAxisAlignItems !== pa) inner.primaryAxisAlignItems = pa;
   }
   setNum(lab, 'x', Math.round(cx - off.x - bw / 2));
-  if (want === 'chip' && pos !== 'top' && pos !== 'bottom' && !liftedForCorner) {
-    // keep where a one-line chip would sit; extra lines push it up, not down
+  if (want === 'chip') {
+    // Chips always stay vertically centered on their anchor (multi-line wraps symmetrically around the line).
+    setNum(lab, 'y', Math.round(cy - off.y - bh / 2));
+  } else {
     const h0 = Math.min(bh, parseFloat(gpd(lab, 'h0')) || bh);
     setNum(lab, 'y', Math.round(cy - off.y + h0 / 2 - bh));
-  } else setNum(lab, 'y', Math.round(cy - off.y - bh / 2));
+  }
   spd(lab, 'h', String(bh));
   spd(lab, 'w', String(bw));
   spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
@@ -482,10 +485,11 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
 // so the card never spills down over the line below it.
 function anchorLabelGrowth(lab) {
   if (!alive(lab)) return false;
-  // Live-wrap chip labels while typing on the canvas so they stay inside the gap maxW
-  if (gpd(lab, 'style') === 'chip') {
+  // Live-wrap chip labels while typing on the canvas so they stay inside the segment maxW
+  const isChip = gpd(lab, 'style') === 'chip';
+  if (isChip) {
     const maxW = parseFloat(gpd(lab, 'maxW')) || 180;
-    const maxTextW = Math.max(80, maxW - 20);
+    const maxTextW = Math.max(44, maxW - 20);
     const t = labelTextNode(lab);
     if (t) {
       try {
@@ -499,7 +503,10 @@ function anchorLabelGrowth(lab) {
   const h = lab.height, w = lab.width;
   const prev = parseFloat(gpd(lab, 'h'));
   let moved = false;
-  if (prev && Math.abs(h - prev) > 0.5) { lab.y = Math.round(lab.y - (h - prev)); moved = true; }
+  if (prev && Math.abs(h - prev) > 0.5) {
+    lab.y = Math.round(lab.y - (h - prev) * (isChip ? 0.5 : 1));
+    moved = true;
+  }
   spd(lab, 'h', String(h));
   // Width: keep the edge (or center) that faces the line — centered chips stay centered,
   // chips left of the line keep their right edge, chips right of it keep their left edge.

@@ -235,12 +235,26 @@ test('RoutingModule: buildElbowNetworkWithGaps breaks vertical segments at horiz
   assert.equal(net.vertices[4].cornerRadius, 8);
 });
 
-test('RoutingModule: computeChipMaxWidth and clampLabelXToGap keep labels strictly inside inter-frame gaps', () => {
-  const { computeChipMaxWidth, clampLabelXToGap } = loadRoutingModule();
-  assert.equal(computeChipMaxWidth(0), 180);     // fallback when no surrounding frames
-  assert.equal(computeChipMaxWidth(100), 96);    // narrow gap clamped to 96px floor
-  assert.equal(computeChipMaxWidth(164), 148);   // 164 - 16 = 148px
-  assert.equal(computeChipMaxWidth(320), 200);   // wide gap capped at 200px ceiling
+test('RoutingModule: computeChipMaxWidth and clampLabelXToGap size labels to available straight-segment width', () => {
+  const { computeChipMaxWidth, clampLabelXToGap, pickVisibleLabelPoint, placeChipAvoidingCorners } = loadRoutingModule();
+  assert.equal(computeChipMaxWidth(0, 0), 180);      // fallback when no surrounding frames
+  assert.equal(computeChipMaxWidth(82, 180), 82);    // corner-free straight segment width wins over full gap
+  assert.equal(computeChipMaxWidth(260, 280), 200);  // capped at 200px ceiling
+  assert.equal(computeChipMaxWidth(40, 164), 148);   // sub-64px segment falls back to full gap (164 - 16)
+  assert.equal(computeChipMaxWidth(40, 72), 64);     // narrow fallback clamped at 64px floor
+
+  // Real elbow between two frames: gap [300, 500], bend at x=410 -> left straight run [308, 400] = 92px
+  const F1 = { x: 0, y: 0, w: 300, h: 600 };
+  const F2 = { x: 500, y: 0, w: 300, h: 600 };
+  const pts = [{ x: 220, y: 200 }, { x: 410, y: 200 }, { x: 410, y: 280 }, { x: 580, y: 280 }];
+  const anchor = pickVisibleLabelPoint(pts, [F1, F2], 8);
+  assert.equal(anchor.segWidth, 92);
+  assert.equal(computeChipMaxWidth(anchor.segWidth, anchor.gapWidth), 92);
+  // Chip wrapped to 92px stays ON the horizontal line (lifted = false) and clears both frame & corner
+  const placed = placeChipAvoidingCorners(anchor.x, anchor.y, 92, 48, pts, anchor.gapLeft, anchor.gapRight, 8, 'center', 2);
+  assert.equal(placed.lifted, false);
+  assert.equal(placed.cy, 200);
+  assert.ok(placed.cx - 46 >= 308 && placed.cx + 46 <= 400);
 
   // Gap [300, 465] (width 165), label width 148, pad 8 -> minCx = 300+8+74=382, maxCx = 465-8-74=383
   assert.equal(clampLabelXToGap(320, 148, 300, 465, 8), 382); // pushed right out of left frame
@@ -263,5 +277,5 @@ test('RoutingModule: placeChipAvoidingCorners lifts or slides chip so elbow corn
   const slid = placeChipAvoidingCorners(385, 200, 40, 24, pts, 320, 480, 8, 'center', 2);
   assert.equal(slid.lifted, false);
   assert.equal(slid.cy, 200);
-  assert.ok(slid.cx + 20 <= 400 - 12, `expected slid chip right (${slid.cx + 20}) clear of bend x=400`);
+  assert.ok(slid.cx + 20 <= 400 - 10, `expected slid chip right (${slid.cx + 20}) clear of bend x=400`);
 });

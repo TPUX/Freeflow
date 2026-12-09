@@ -551,19 +551,26 @@ function segBoxClip(ax, ay, bx, by, R) {
 }
 
 // Pure helper: pick the midpoint of the best visible (unoccluded) inter-frame gap along `pts`.
-// Prevents labels from floating over an unrelated middle frame when a connector tunnels behind it.
-function pickVisibleLabelPoint(pts, frameBoxes) {
+// Computes both the full inter-frame gap [gapLeft, gapRight] AND the exact corner-free straight
+// segment [segLeft, segRight] so Chip labels wrap to the actual available straight-line width
+// instead of overflowing a bend corner or getting kicked off the line.
+function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
   if (!pts || pts.length < 2) return null;
   if (!frameBoxes || !frameBoxes.length) {
     const pm = polyMid(pts);
-    return { x: pm.x, y: pm.y, dir: pm.dir };
+    return { x: pm.x, y: pm.y, dir: pm.dir, gapWidth: 0, gapLeft: null, gapRight: null, segWidth: 0, segLeft: null, segRight: null };
   }
+  const framePad = 8;
+  const cornerPad = Math.max(8, (Number(cornerRadius) || 8) + 2);
   const visible = [];
   let accLen = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
     const L = Math.hypot(b.x - a.x, b.y - a.y);
     if (L < 1) continue;
+    const isHoriz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+    const aIsCorner = i > 0;
+    const bIsCorner = i + 1 < pts.length - 1;
     const occ = [];
     for (const R of frameBoxes) {
       if (!R || R.w <= 0 || R.h <= 0) continue;
@@ -581,11 +588,30 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
       const len = (u1 - u0) * L;
       if (len >= 8) {
         const um = (u0 + u1) / 2;
+        const x0 = a.x + (b.x - a.x) * u0;
+        const x1 = a.x + (b.x - a.x) * u1;
+        let segLeft = null, segRight = null, segWidth = 0;
+        let px = a.x + (b.x - a.x) * um;
+        const py = a.y + (b.y - a.y) * um;
+        if (isHoriz) {
+          const pad0 = (u0 < 1e-4 && aIsCorner) ? cornerPad : framePad;
+          const pad1 = (u1 > 1 - 1e-4 && bIsCorner) ? cornerPad : framePad;
+          const leftPad = x0 <= x1 ? pad0 : pad1;
+          const rightPad = x0 <= x1 ? pad1 : pad0;
+          segLeft = Math.min(x0, x1) + leftPad;
+          segRight = Math.max(x0, x1) - rightPad;
+          segWidth = Math.max(0, segRight - segLeft);
+          if (segWidth > 0) px = (segLeft + segRight) / 2;
+        }
         visible.push({
           len,
+          isHoriz,
+          segLeft,
+          segRight,
+          segWidth,
           dist: accLen + um * L,
-          x: a.x + (b.x - a.x) * um,
-          y: a.y + (b.y - a.y) * um,
+          x: px,
+          y: py,
           dir: { x: b.x - a.x, y: b.y - a.y }
         });
       }
@@ -599,15 +625,18 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
   }
   if (!visible.length) {
     const pm = polyMid(pts);
-    return { x: pm.x, y: pm.y, dir: pm.dir };
+    return { x: pm.x, y: pm.y, dir: pm.dir, gapWidth: 0, gapLeft: null, gapRight: null, segWidth: 0, segLeft: null, segRight: null };
   }
-  let maxLen = 0;
-  for (const g of visible) if (g.len > maxLen) maxLen = g.len;
-  // Among gaps within 12px of the widest gap, pick the one closest to the start (left-to-right reading).
-  const best = visible
-    .filter(g => g.len >= maxLen - 12)
+  const horizVisible = visible.filter(g => g.isHoriz);
+  const pool = horizVisible.length ? horizVisible : visible;
+  const metric = g => (g.isHoriz ? g.segWidth : g.len);
+  let maxScore = 0;
+  for (const g of pool) if (metric(g) > maxScore) maxScore = metric(g);
+  // Among segments within 12px of the widest usable straight run, pick the one closest to start (left-to-right reading).
+  const best = pool
+    .filter(g => metric(g) >= maxScore - 12)
     .sort((x, y) => x.dist - y.dist)[0];
-  // Compute horizontal corridor bounds between nearest left/right frames at best.y
+  // Compute full horizontal corridor bounds between nearest left/right frames at best.y
   let gapLeft = null, gapRight = null;
   let gapWidth = (best.dir && Math.abs(best.dir.x) >= Math.abs(best.dir.y)) ? best.len : 0;
   if (frameBoxes && frameBoxes.length) {
@@ -624,14 +653,29 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
       gapWidth = rightEdge - leftEdge;
     }
   }
-  return { x: best.x, y: best.y, dir: best.dir, gapWidth, gapLeft, gapRight };
+  return {
+    x: best.x,
+    y: best.y,
+    dir: best.dir,
+    gapWidth,
+    gapLeft,
+    gapRight,
+    segWidth: best.segWidth || 0,
+    segLeft: best.segLeft,
+    segRight: best.segRight
+  };
 }
 
-// Pure helper: adaptive max width for Chip labels based on inter-frame gap width.
-// Keeps labels inside narrow gaps without colliding with adjacent screens, while staying generous in wide gaps.
-function computeChipMaxWidth(gapWidth) {
-  if (!gapWidth || !isFinite(gapWidth) || gapWidth <= 0) return 180;
-  return Math.round(Math.max(96, Math.min(200, gapWidth - 16)));
+// Pure helper: adaptive max width for Chip labels based on the actual available straight-line run
+// (between frame edge and bend corner), falling back to inter-frame gap width only when a segment
+// is too narrow (< 64px) to wrap cleanly on-line.
+function computeChipMaxWidth(segWidth, gapWidth) {
+  if (segWidth && isFinite(segWidth) && segWidth >= 64) {
+    return Math.floor(Math.min(200, segWidth));
+  }
+  const gw = (gapWidth != null && isFinite(gapWidth) && gapWidth > 0) ? gapWidth : segWidth;
+  if (!gw || !isFinite(gw) || gw <= 0) return 180;
+  return Math.round(Math.max(64, Math.min(200, gw - 16)));
 }
 
 // Pure helper: clamp an auto-placed Chip's center X so it never invades adjacent frames.
@@ -655,15 +699,15 @@ function placeChipAvoidingCorners(cx, cy, bw, bh, pts, gapLeft, gapRight, radius
   if (pos !== 'center' || !pts || pts.length < 3) {
     return { cx: clampedX, cy, lifted: false };
   }
-  const cPad = Math.max(8, (Number(radius) || 8) + 4);
+  const cPad = Math.max(8, (Number(radius) || 8) + 2);
   const wHalf = Math.max(1, Number(strokeWidth) || 2) / 2;
 
   // Find any interior elbow corner that lies inside the Chip's bounding box (with corner clearance)
   let hitCorner = null;
   for (let i = 1; i < pts.length - 1; i++) {
     const p = pts[i];
-    const inX = p.x >= clampedX - bw / 2 - cPad && p.x <= clampedX + bw / 2 + cPad;
-    const inY = p.y >= cy - bh / 2 - 4 && p.y <= cy + bh / 2 + 4;
+    const inX = p.x > clampedX - bw / 2 - cPad + 1 && p.x < clampedX + bw / 2 + cPad - 1;
+    const inY = p.y > cy - bh / 2 - 4 && p.y < cy + bh / 2 + 4;
     if (inX && inY) {
       const prev = pts[i - 1], next = pts[i + 1];
       // Determine which way the vertical leg turns away from this corner
