@@ -12,16 +12,17 @@ function createEndpointsSectionComponent(ctx) {
     { value: 'DIAMOND_FILLED', label: 'Diamond arrow', short: 'Diamond', group: 'arrow' }
   ];
 
-  // Directional SVG previews: `start` points left (←), `end` points right (→)
+  // Directional SVG previews: `start` points left (←), `end` points right (→).
+  // None & Round follow Figma's magnified stroke-outline cap style so flat vs semicircular ends are unmistakable.
   function capIconSvg(value, dir) {
     const flip = dir === 'start' ? ' transform="translate(16,0) scale(-1,1)"' : '';
     let inner = '';
     switch (value) {
       case 'NONE':
-        inner = '<path d="M2 6h12" stroke="currentColor" stroke-width="1.35" stroke-linecap="butt"/>';
+        inner = '<path d="M1.5 3h11v6h-11" stroke="currentColor" stroke-width="1.15" stroke-linejoin="miter"/><path d="M1.5 6h9" stroke="currentColor" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="1.5 1.5"/>';
         break;
       case 'ROUND':
-        inner = '<path d="M2 6h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>';
+        inner = '<path d="M1.5 3h8a3 3 0 0 1 0 6h-8" stroke="currentColor" stroke-width="1.15"/><path d="M1.5 6h8" stroke="currentColor" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="1.5 1.5"/>';
         break;
       case 'ARROW_LINES':
         inner = '<path d="M2 6h11.5M9.5 2.5L13.5 6L9.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
@@ -126,6 +127,13 @@ function createEndpointsSectionComponent(ctx) {
   initCapDropdown('startCap', 'startCap', 'start');
   initCapDropdown('endCap', 'endCap', 'end');
 
+  let lastStartCap = 'NONE';
+  let lastEndCap = 'ARROW_LINES';
+  $('swapCaps').addEventListener('click', () => {
+    closeAll(null);
+    update({ startCap: lastEndCap, endCap: lastStartCap });
+  });
+
   ['startSide', 'endSide'].forEach(k => {
     $(k).addEventListener('click', e => {
       const b = e.target.closest('button');
@@ -134,8 +142,10 @@ function createEndpointsSectionComponent(ctx) {
   });
 
   function render(s) {
-    dropdowns.startCap.setValue(s.startCap || 'NONE');
-    dropdowns.endCap.setValue(s.endCap || 'ARROW_LINES');
+    lastStartCap = s.startCap || 'NONE';
+    lastEndCap = s.endCap || 'ARROW_LINES';
+    dropdowns.startCap.setValue(lastStartCap);
+    dropdowns.endCap.setValue(lastEndCap);
     ['startSide', 'endSide'].forEach(k => {
       const v = s[k] || 'auto';
       $(k).querySelectorAll('button').forEach(b => b.classList.toggle('is-on', b.dataset.v === v));

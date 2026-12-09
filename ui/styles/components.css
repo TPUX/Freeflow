@@ -308,6 +308,26 @@
   width: 100%;
 }
 
+.swap-btn {
+  width: var(--fc-ctrl-h);
+  height: var(--fc-ctrl-h);
+  flex: none;
+  border: 0;
+  border-radius: var(--fc-radius-control);
+  background: transparent;
+  color: var(--fc-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  margin-right: -4px;
+  transition: background var(--fc-motion-fast), color var(--fc-motion-fast);
+}
+.swap-btn:hover { background: var(--fc-bg-control); color: var(--fc-text-primary); }
+.swap-btn:active { background: var(--fc-bg-control-hover); }
+.swap-btn svg { width: 14px; height: 14px; }
+
 .cap-trigger {
   width: 100%;
   height: var(--fc-ctrl-h);

@@ -443,6 +443,26 @@ body {
   width: 100%;
 }
 
+.swap-btn {
+  width: var(--fc-ctrl-h);
+  height: var(--fc-ctrl-h);
+  flex: none;
+  border: 0;
+  border-radius: var(--fc-radius-control);
+  background: transparent;
+  color: var(--fc-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  margin-right: -4px;
+  transition: background var(--fc-motion-fast), color var(--fc-motion-fast);
+}
+.swap-btn:hover { background: var(--fc-bg-control); color: var(--fc-text-primary); }
+.swap-btn:active { background: var(--fc-bg-control-hover); }
+.swap-btn svg { width: 14px; height: 14px; }
+
 .cap-trigger {
   width: 100%;
   height: var(--fc-ctrl-h);
@@ -671,6 +691,9 @@ body {
           <span class="field-lbl">End cap</span>
           <div class="cap-select" id="endCap" data-dir="end"></div>
         </div>
+        <button type="button" class="swap-btn" id="swapCaps" title="Swap start and end caps">
+          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5H3M5.5 2L3 4.5L5.5 7"/><path d="M3 9.5h8M8.5 7L11 9.5L8.5 12"/></svg>
+        </button>
       </div>
       <div class="row">
         <div class="anchor-card">
@@ -1046,16 +1069,17 @@ function createEndpointsSectionComponent(ctx) {
     { value: 'DIAMOND_FILLED', label: 'Diamond arrow', short: 'Diamond', group: 'arrow' }
   ];
 
-  // Directional SVG previews: `start` points left (←), `end` points right (→)
+  // Directional SVG previews: `start` points left (←), `end` points right (→).
+  // None & Round follow Figma's magnified stroke-outline cap style so flat vs semicircular ends are unmistakable.
   function capIconSvg(value, dir) {
     const flip = dir === 'start' ? ' transform="translate(16,0) scale(-1,1)"' : '';
     let inner = '';
     switch (value) {
       case 'NONE':
-        inner = '<path d="M2 6h12" stroke="currentColor" stroke-width="1.35" stroke-linecap="butt"/>';
+        inner = '<path d="M1.5 3h11v6h-11" stroke="currentColor" stroke-width="1.15" stroke-linejoin="miter"/><path d="M1.5 6h9" stroke="currentColor" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="1.5 1.5"/>';
         break;
       case 'ROUND':
-        inner = '<path d="M2 6h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>';
+        inner = '<path d="M1.5 3h8a3 3 0 0 1 0 6h-8" stroke="currentColor" stroke-width="1.15"/><path d="M1.5 6h8" stroke="currentColor" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="1.5 1.5"/>';
         break;
       case 'ARROW_LINES':
         inner = '<path d="M2 6h11.5M9.5 2.5L13.5 6L9.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
@@ -1160,6 +1184,13 @@ function createEndpointsSectionComponent(ctx) {
   initCapDropdown('startCap', 'startCap', 'start');
   initCapDropdown('endCap', 'endCap', 'end');
 
+  let lastStartCap = 'NONE';
+  let lastEndCap = 'ARROW_LINES';
+  $('swapCaps').addEventListener('click', () => {
+    closeAll(null);
+    update({ startCap: lastEndCap, endCap: lastStartCap });
+  });
+
   ['startSide', 'endSide'].forEach(k => {
     $(k).addEventListener('click', e => {
       const b = e.target.closest('button');
@@ -1168,8 +1199,10 @@ function createEndpointsSectionComponent(ctx) {
   });
 
   function render(s) {
-    dropdowns.startCap.setValue(s.startCap || 'NONE');
-    dropdowns.endCap.setValue(s.endCap || 'ARROW_LINES');
+    lastStartCap = s.startCap || 'NONE';
+    lastEndCap = s.endCap || 'ARROW_LINES';
+    dropdowns.startCap.setValue(lastStartCap);
+    dropdowns.endCap.setValue(lastEndCap);
     ['startSide', 'endSide'].forEach(k => {
       const v = s[k] || 'auto';
       $(k).querySelectorAll('button').forEach(b => b.classList.toggle('is-on', b.dataset.v === v));
