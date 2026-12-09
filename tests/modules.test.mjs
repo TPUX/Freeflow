@@ -865,34 +865,6 @@ test('CanvasRenderer Seam: projecting a flipped vector restores its positive axi
   assert.equal(y + sy * 61.5, -1530);
 });
 
-test('ConnectorRepository Seam: a slow vector drag settles once after the last geometry update', () => {
-  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
-  const store = fs.readFileSync(path.join(root, 'src/02-store.js'), 'utf8');
-  const ctx = vm.createContext({ figma: {} });
-  vm.runInContext('const INLINE_PLACEHOLDER = "";\n' + cfg + '\n' + store, ctx);
-  const repo = vm.runInContext('ConnectorRepository', ctx);
-  const v = {
-    id: 'slow-green', removed: false, type: 'VECTOR', width: 1014, height: 61.5,
-    absoluteTransform: [[1, 0, 1205], [0, 1, -1599]],
-    vectorNetwork: { vertices: [{ x: 0, y: 0 }, { x: 1014, y: 61.5 }], segments: [{ start: 0, end: 1 }] }
-  };
-  repo.noteManualEdit(v, 478);
-  assert.equal(repo.takeSettledManualEdits(630).length, 0);
-  assert.equal(repo.isManualEditPending(v.id), true);
-
-  // Figma can coalesce nodechange while continuing to move the live vector.
-  v.absoluteTransform[1][2] = -1603;
-  assert.equal(repo.takeSettledManualEdits(1400).length, 0);
-  v.absoluteTransform[1][2] = -1616;
-  repo.noteManualEdit(v, 1590);
-  v.absoluteTransform[1][2] = -1623;
-  repo.noteManualEdit(v, 2235);
-  assert.equal(repo.takeSettledManualEdits(2354).length, 0);
-  assert.equal(repo.takeSettledManualEdits(3100)[0], v.id);
-  assert.equal(repo.takeSettledManualEdits(3200).length, 0);
-  assert.equal(repo.isManualEditPending(v.id), false);
-});
-
 test('ConnectorGeometry Seam: a manual landing slide does not change the slot offset peers compare against', () => {
   const { ConnectorGeometry } = loadRoutingModule();
   const spec = {

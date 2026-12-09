@@ -202,10 +202,6 @@ async function projectPlanToVector(v, plan, s, w) {
 
 // ---------- drawing ----------
 async function draw(v) {
-  if (ConnectorRepository.isManualEditPending(v.id)) {
-    pendingIds.add(v.id);
-    return false;
-  }
   const d = readData(v);
   if (!d) return false;
   await prefetchNodes([d.from, d.to]);

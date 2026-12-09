@@ -429,26 +429,6 @@ async function refreshAll(force) {
   return drawn;
 }
 
-function readLiveVectorEdit(v) {
-  const [[xx, xy, x], [yx, yy, y]] = v.absoluteTransform;
-  const curBox = { x, y, w: v.width, h: v.height };
-  const network = v.vectorNetwork;
-  const curVerts = network.vertices.map(p => ({
-    x: xx * p.x + xy * p.y + x,
-    y: yx * p.x + yy * p.y + y
-  }));
-  const curSegs = network.segments.map(s => [curVerts[s.start], curVerts[s.end]]);
-  return { curBox, curVerts, curSegs, transformDistorted: hasVectorTransformDistortion(v) };
-}
-
-function queueManualEdit(v) {
-  if (!alive(v) || v.type !== 'VECTOR') return;
-  const d = readData(v);
-  if (!d || ConnectorGeometry.interpretManualEdit(d, readLiveVectorEdit(v)).kind === 'none') return;
-  ConnectorRepository.noteManualEdit(v);
-  scheduleManualEdits();
-}
-
 // full = check every line (open, page switch). Otherwise only the lines whose ends (or the
 // frames around their ends) moved, resized, were hidden or were deleted since the last pass.
 async function refreshChanged(full = true) {
@@ -462,7 +442,8 @@ async function refreshChanged(full = true) {
     if (checkAll || indexDirty || !indexBuilt) await rebuildIndex();
     const ids = checkAll ? Array.from(connectorIds) : Array.from(pendingIds);
     pendingIds = new Set();
-    const manualIds = ConnectorRepository.takeSettledManualEdits();
+    const manualIds = Array.from(pendingManualEditIds);
+    pendingManualEditIds = new Set();
     const healIds = Array.from(pendingHealIds);
     pendingHealIds = new Set();
     const endpointDeletions = ConnectorRepository.takeEndpointDeletions();
@@ -480,7 +461,16 @@ async function refreshChanged(full = true) {
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
         if (isManual && v.type === 'VECTOR') {
-          const verdict = ConnectorGeometry.interpretManualEdit(d, readLiveVectorEdit(v));
+          const [[xx, xy, x], [yx, yy, y]] = v.absoluteTransform;
+          const curBox = { x, y, w: v.width, h: v.height };
+          const network = v.vectorNetwork;
+          const curVerts = network.vertices.map(p => ({
+            x: xx * p.x + xy * p.y + x,
+            y: yx * p.x + yy * p.y + y
+          }));
+          const curSegs = network.segments.map(s => [curVerts[s.start], curVerts[s.end]]);
+          const transformDistorted = hasVectorTransformDistortion(v);
+          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted });
           if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
@@ -539,28 +529,16 @@ async function refreshChanged(full = true) {
   } finally {
     endBatch();
     refreshing = false;
-    scheduleManualEdits();
     if (refreshAgain) { refreshAgain = false; schedule(); }
   }
 }
 
 const REFRESH_MS = 150;
 let renameTimer = null;
-function schedule(delay = REFRESH_MS) {
+function schedule() {
   if (refreshTimer) return;
-  refreshTimer = setTimeout(() => { refreshTimer = null; refreshChanged(false).then(postState).catch(err => ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 })); }, delay);
+  refreshTimer = setTimeout(() => { refreshTimer = null; refreshChanged(false).then(postState).catch(err => ffNotify('Freeflow error: ' + (err && err.message ? err.message : err), { error: true, timeout: 6000 })); }, REFRESH_MS);
 }
-let manualEditTimer = null;
-function scheduleManualEdits() {
-  if (manualEditTimer) return;
-  const delay = ConnectorRepository.nextManualEditDelay();
-  if (!Number.isFinite(delay)) return;
-  manualEditTimer = setTimeout(() => {
-    manualEditTimer = null;
-    schedule(0);
-  }, delay);
-}
-
 // Lightweight name-only sync when an endpoint layer is renamed (200ms debounce, zero routing / zero redraw / zero pluginData write).
 function scheduleRename() {
   if (renameTimer) return;
@@ -644,7 +622,10 @@ function onNodeChange(e) {
           p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
           p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
         );
-        if (!nonGeomOnly) queueManualEdit(c.node);
+        if (!nonGeomOnly) {
+          pendingManualEditIds.add(c.id);
+          hit = true;
+        }
       }
       continue;
     }
@@ -710,12 +691,17 @@ async function onSelectionChange(snapshot) {
   const sel = (snapshot || figma.currentPage.selection).filter(n => alive(n));
   // Safety net: if a previously selected connector drifted (e.g. missed nodechange during drag), reconcile it now
   if (lastSelIds && lastSelIds.length) {
+    let drifted = false;
     for (const prevId of lastSelIds) {
       if (!connectorIds.has(prevId)) continue;
       const pv = await figma.getNodeByIdAsync(prevId);
       const pd = alive(pv) ? readData(pv) : null;
-      if (pd && ConnectorRepository.hasBoxDrifted(pv, pd)) queueManualEdit(pv);
+      if (pd && ConnectorRepository.hasBoxDrifted(pv, pd)) {
+        pendingManualEditIds.add(prevId);
+        drifted = true;
+      }
     }
+    if (drifted) schedule();
   }
   if (retargetIds && sel.length === 1 && !isOurs(sel[0]) && box(sel[0]) && retargetIds.indexOf(sel[0].id) === -1) {
     await retargetTo(sel[0]);
@@ -1157,7 +1143,6 @@ async function init() {
   figma.on('selectionchange', queueSelection);
   figma.on('close', () => { tipNodes.forEach(n => { try { if (!n.removed) n.remove(); } catch (e) { /* ignore */ } }); tipIds = new Set(); sweepTips(); });
   figma.on('currentpagechange', () => {
-    ConnectorRepository.clearPendingManualEdits();
     order = [];
     lastPicked = null;
     scanPage();
