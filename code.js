@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 33;   // 33: mandatory Branch outgoing labels (Yes/No/Else) & semantic Quick Fill menu
+const RENDER_VERSION = 34;   // 34: fix Branch diamond leader edge-proximity & heal drifted mainBox on refresh
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -218,7 +218,7 @@ let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
 const lastSelfDraw = new Map(); // nodeId → timestamp of our own last geometry write (suppresses async nodechange echo)
 const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
-const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'vectorNetwork']);
+const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'size', 'relativeTransform', 'rotation', 'vectorNetwork']);
 const restyledPages = new Set();
 const linePts = new Map();    // connector id → its points (absolute), so new routes can keep clear of them
 let tipIds = new Set();           // tooltip option groups on canvas (label style picker)
@@ -1611,6 +1611,24 @@ function nearestPointOnPolyline(pts, P) {
     if (d < best.dist) best = { x: qx, y: qy, dist: d };
   }
   return best;
+}
+
+// Pure helper: pick the nearest outer vertex (top/bottom/left/right tip) of a Branch diamond box
+// facing a card, and measure edge-to-edge proximity so cards docked 10px beside the diamond never
+// trigger a spurious leader line or put a dot inside the diamond.
+function computeDiamondLeaderAnchor(cardBox, diamondBox) {
+  if (!cardBox || !diamondBox) return null;
+  const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
+  const dcx = diamondBox.x + diamondBox.w / 2, dcy = diamondBox.y + diamondBox.h / 2;
+  const dx = cx - dcx, dy = cy - dcy;
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy < 0
+      ? { x: dcx, y: diamondBox.y }
+      : { x: dcx, y: diamondBox.y + diamondBox.h };
+  }
+  return dx < 0
+    ? { x: diamondBox.x, y: dcy }
+    : { x: diamondBox.x + diamondBox.w, y: dcy };
 }
 
 // Pure helper: compute a graceful cubic-Bezier Callout Leader from a detached Condition/Branch card
@@ -3361,7 +3379,8 @@ async function syncDiamondLeader(dia, blk, info) {
   if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
   if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
   const db = box(dia);
-  const anchor = db ? { x: db.x + db.w / 2, y: db.y + db.h / 2 } : null;
+  const cb = alive(blk) ? box(blk) : null;
+  const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;
   const nextId = alive(blk)
     ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
     : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
@@ -4160,7 +4179,14 @@ async function refreshChanged(full = true) {
       }
       if (d.orphanSince) { await draw(v); continue; }   // its end came back (e.g. undo)
       if (!d.fa || !d.fb) { d.fa = fingerprint(a); d.fb = fingerprint(b); writeData(v, d); }
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) {
+      const offV = parentOffset(v.parent);
+      const boxDrifted = Array.isArray(d.mainBox) && (
+        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
+        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
+        Math.abs(v.width - d.mainBox[2]) > 2 ||
+        Math.abs(v.height - d.mainBox[3]) > 2
+      );
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) {
         moved.push(v);
         if (diamondIds.has(d.from)) dias.add(d.from);
         if (diamondIds.has(d.to)) dias.add(d.to);
@@ -4173,7 +4199,14 @@ async function refreshChanged(full = true) {
       const d = readData(v); if (!d) continue;
       const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) await draw(v);   // the diamond pass may have drawn it already
+      const offV = parentOffset(v.parent);
+      const boxDrifted = Array.isArray(d.mainBox) && (
+        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
+        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
+        Math.abs(v.width - d.mainBox[2]) > 2 ||
+        Math.abs(v.height - d.mainBox[3]) > 2
+      );
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) await draw(v);   // the diamond pass may have drawn it already
     }
   } catch (e) {
     console.error('Freeflow refresh error', e);
@@ -4853,7 +4886,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '35';
+const ENGINE_VERSION = '36';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

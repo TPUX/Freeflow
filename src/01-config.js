@@ -128,6 +128,6 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 33;   // 33: mandatory Branch outgoing labels (Yes/No/Else) & semantic Quick Fill menu
+const RENDER_VERSION = 34;   // 34: fix Branch diamond leader edge-proximity & heal drifted mainBox on refresh
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

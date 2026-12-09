@@ -1161,6 +1161,24 @@ function nearestPointOnPolyline(pts, P) {
   return best;
 }
 
+// Pure helper: pick the nearest outer vertex (top/bottom/left/right tip) of a Branch diamond box
+// facing a card, and measure edge-to-edge proximity so cards docked 10px beside the diamond never
+// trigger a spurious leader line or put a dot inside the diamond.
+function computeDiamondLeaderAnchor(cardBox, diamondBox) {
+  if (!cardBox || !diamondBox) return null;
+  const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
+  const dcx = diamondBox.x + diamondBox.w / 2, dcy = diamondBox.y + diamondBox.h / 2;
+  const dx = cx - dcx, dy = cy - dcy;
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy < 0
+      ? { x: dcx, y: diamondBox.y }
+      : { x: dcx, y: diamondBox.y + diamondBox.h };
+  }
+  return dx < 0
+    ? { x: diamondBox.x, y: dcy }
+    : { x: diamondBox.x + diamondBox.w, y: dcy };
+}
+
 // Pure helper: compute a graceful cubic-Bezier Callout Leader from a detached Condition/Branch card
 // to its fixed anchor point (d.mid on the connector's visible straight segment, or Branch diamond center).
 // Returns null when the card is within Gestalt proximity (<= threshold).

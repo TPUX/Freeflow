@@ -527,7 +527,14 @@ async function refreshChanged(full = true) {
       }
       if (d.orphanSince) { await draw(v); continue; }   // its end came back (e.g. undo)
       if (!d.fa || !d.fb) { d.fa = fingerprint(a); d.fb = fingerprint(b); writeData(v, d); }
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) {
+      const offV = parentOffset(v.parent);
+      const boxDrifted = Array.isArray(d.mainBox) && (
+        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
+        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
+        Math.abs(v.width - d.mainBox[2]) > 2 ||
+        Math.abs(v.height - d.mainBox[3]) > 2
+      );
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) {
         moved.push(v);
         if (diamondIds.has(d.from)) dias.add(d.from);
         if (diamondIds.has(d.to)) dias.add(d.to);
@@ -540,7 +547,14 @@ async function refreshChanged(full = true) {
       const d = readData(v); if (!d) continue;
       const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
-      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) await draw(v);   // the diamond pass may have drawn it already
+      const offV = parentOffset(v.parent);
+      const boxDrifted = Array.isArray(d.mainBox) && (
+        Math.abs((offV.x + v.x) - d.mainBox[0]) > 2 ||
+        Math.abs((offV.y + v.y) - d.mainBox[1]) > 2 ||
+        Math.abs(v.width - d.mainBox[2]) > 2 ||
+        Math.abs(v.height - d.mainBox[3]) > 2
+      );
+      if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION || boxDrifted) await draw(v);   // the diamond pass may have drawn it already
     }
   } catch (e) {
     console.error('Freeflow refresh error', e);

@@ -835,7 +835,8 @@ async function syncDiamondLeader(dia, blk, info) {
   if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
   if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
   const db = box(dia);
-  const anchor = db ? { x: db.x + db.w / 2, y: db.y + db.h / 2 } : null;
+  const cb = alive(blk) ? box(blk) : null;
+  const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;
   const nextId = alive(blk)
     ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
     : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
