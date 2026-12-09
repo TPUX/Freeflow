@@ -14,25 +14,29 @@ const BLOCK_FOR_KEY = 'freeflowBlockFor'; // pluginData on a diamond's block sta
 // Label styling — matches the IF decision chip / card in the Tapo Design Toolkit.
 const CHIP_FILL = { r: 0x2E / 255, g: 0x43 / 255, b: 0x6B / 255 };
 const CHIP_STROKE = { r: 0x46 / 255, g: 0x57 / 255, b: 0xA4 / 255 };
-const BLOCK_FILL = { r: 0x1F / 255, g: 0x21 / 255, b: 0x24 / 255 };   // neutral dark charcoal (#1F2124) matching Figma canvas & Action Bar
+const BLOCK_FILL = { r: 0x26 / 255, g: 0x27 / 255, b: 0x2B / 255 };   // lifted neutral dark (#26272B) with clean separation from #1E1E1E canvas
 const WHITE = { r: 1, g: 1, b: 1 };
 // Condition / Branch cards share the exact 5 semantic flow colors (no off-hue #ED9E00 / #EB2F45 drift).
 const IF_TAG = '#FF9500';
 const IF_STROKE = { r: 0xFF / 255, g: 0x95 / 255, b: 0 };
-// Subtle semantic badge: 20% fill + 75% border + high-contrast tinted text on #1F2124.
+// Crisp borderless semantic badge on #26272B: 15% clean tint fill + luminous high-contrast text (zero muddy brown / double border).
 function ifTagColors(tone) {
   const t = (!tone ? IF_TAG : String(tone)).toUpperCase();
   const c = hexToRgb(t);
   let text = c;
-  if (t === '#4657A4') text = { r: 0x8F / 255, g: 0xA2 / 255, b: 0xF0 / 255 };
+  if (t === '#FF9500') text = { r: 1, g: 0xAA / 255, b: 0x33 / 255 };
+  else if (t === '#34C759') text = { r: 0x4C / 255, g: 0xE0 / 255, b: 0x70 / 255 };
+  else if (t === '#FF3B30') text = { r: 1, g: 0x5E / 255, b: 0x57 / 255 };
+  else if (t === '#4657A4') text = { r: 0x8F / 255, g: 0xA2 / 255, b: 0xF0 / 255 };
   else if (t === '#9EA3AB') text = { r: 0xC8 / 255, g: 0xCC / 255, b: 0xD2 / 255 };
   return {
-    fill: { color: c, opacity: 0.20 },
-    stroke: { color: c, opacity: 0.75 },
+    fill: { color: c, opacity: 0.15 },
+    stroke: null,
     text
   };
 }
-const BLOCK_WIDTH = 200;
+const BLOCK_WIDTH = 210;
+const BLOCK_MIN_WIDTH = 120;
 // Colors from the Tapo Design Toolkit flow annotations (91.5 Flow connectors) + the IF-chip blue
 // and Freeflow's default grey. A swatch recolors the whole element: line, chip / block tag, diamond.
 const FLOW_COLORS = [
@@ -60,7 +64,8 @@ function applyTone(lab, tone) {
   if (isBlock) {
     const ic = ifTagColors(tone);
     setPaints(chip, 'fills', [{ type: 'SOLID', color: ic.fill.color, opacity: ic.fill.opacity }]);
-    setPaints(chip, 'strokes', [{ type: 'SOLID', color: ic.stroke.color, opacity: ic.stroke.opacity }]);
+    if (ic.stroke) setPaints(chip, 'strokes', [{ type: 'SOLID', color: ic.stroke.color, opacity: ic.stroke.opacity }]);
+    else if (chip.strokes && chip.strokes.length) chip.strokes = [];
     const tagTxt = chip.findOne ? chip.findOne(n => n.type === 'TEXT') : null;
     if (tagTxt) setPaints(tagTxt, 'fills', [{ type: 'SOLID', color: ic.text }]);
     return;
@@ -97,6 +102,6 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 30;   // 30: smooth Bezier callout leader anchored cleanly to computed label center (d.mid)
+const RENDER_VERSION = 31;   // 31: concentric 16px/6px Condition card with 10px uniform padding, #26272B surface, borderless IF badge, hug width
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

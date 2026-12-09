@@ -741,95 +741,115 @@ function buildChip() {
   return lab;
 }
 
-// Block: compact neutral dark decision card (200px) — semantic IF badge + 14px/20px Medium question.
+// Block: concentric dark decision card (R_outer 16 = R_inner 6 + uniform 10px padding),
+// borderless tinted IF badge + 13px/19px Medium body, hug width [120..210px] so short text never feels hollow.
+function sizeBlockText(inner, t) {
+  if (!inner || !t) return;
+  const maxTextW = BLOCK_WIDTH - 20;
+  try {
+    t.textAutoResize = 'WIDTH_AND_HEIGHT';
+    if (t.width > maxTextW) {
+      t.textAutoResize = 'HEIGHT';
+      t.resize(maxTextW, Math.max(19, t.height));
+      inner.counterAxisSizingMode = 'FIXED';
+      inner.resize(BLOCK_WIDTH, Math.max(40, inner.height));
+      inner.primaryAxisSizingMode = 'AUTO';
+      t.layoutSizingHorizontal = 'FILL';
+    } else {
+      inner.counterAxisSizingMode = 'AUTO';
+      inner.primaryAxisSizingMode = 'AUTO';
+      inner.minWidth = BLOCK_MIN_WIDTH;
+      inner.maxWidth = BLOCK_WIDTH;
+    }
+  } catch (e) { /* ignore sizing errors */ }
+}
+
 function buildBlock() {
   const lab = figma.createFrame();
   lab.name = 'Label · Block';
   lab.layoutMode = 'VERTICAL';
-  lab.resize(BLOCK_WIDTH, 68);              // resize first — it resets sizing modes
-  lab.counterAxisSizingMode = 'FIXED';      // fixed width (200px fits inter-frame gaps cleanly)
-  lab.primaryAxisSizingMode = 'AUTO';       // height hugs the question
+  lab.counterAxisSizingMode = 'AUTO';
+  lab.primaryAxisSizingMode = 'AUTO';
+  lab.minWidth = BLOCK_MIN_WIDTH;
+  lab.maxWidth = BLOCK_WIDTH;
   lab.counterAxisAlignItems = 'MIN';
-  lab.paddingLeft = lab.paddingRight = 14;
-  lab.paddingTop = lab.paddingBottom = 12;
+  lab.paddingLeft = lab.paddingRight = 10;
+  lab.paddingTop = lab.paddingBottom = 10;
   lab.itemSpacing = 8;
-  lab.cornerRadius = 12;
+  lab.cornerRadius = 16;
   lab.clipsContent = false;
   lab.fills = [{ type: 'SOLID', color: BLOCK_FILL }];
-  lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  lab.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.08 }];
   lab.strokeWeight = 1;
-  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.28 }, offset: { x: 0, y: 4 }, radius: 16, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  lab.strokeAlign = 'INSIDE';
+  lab.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.32 }, offset: { x: 0, y: 6 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }];
   const tag = buildChip();
   tag.name = 'Tag';
   tag.counterAxisSizingMode = 'FIXED';
-  tag.resize(30, 20);
+  tag.resize(28, 20);
   tag.primaryAxisSizingMode = 'AUTO';
-  tag.paddingLeft = tag.paddingRight = 8;
+  tag.paddingLeft = tag.paddingRight = 7;
   tag.paddingTop = tag.paddingBottom = 0;
-  tag.cornerRadius = 10;
+  tag.cornerRadius = 6;   // mathematically concentric: 6px + 10px padding = 16px outer radius
+  tag.strokes = [];
   const tagText = tag.findOne(n => n.type === 'TEXT');
   tagText.name = 'Tag text';
   tagText.fontName = LABEL_BOLD;
-  tagText.fontSize = 11;
+  tagText.fontSize = 10;
   tagText.lineHeight = { unit: 'PIXELS', value: 14 };
-  tagText.letterSpacing = { unit: 'PERCENT', value: 4 };
+  tagText.letterSpacing = { unit: 'PERCENT', value: 6 };
   tagText.characters = 'IF';
   lab.appendChild(tag);
   const t = figma.createText();
   t.name = 'Label text';
   t.fontName = LABEL_FONT;
-  t.fontSize = 14;
-  t.lineHeight = { unit: 'PIXELS', value: 20 };
-  t.fills = [{ type: 'SOLID', color: WHITE }];
-  t.textAutoResize = 'HEIGHT';
-  t.resize(BLOCK_WIDTH - 28, Math.max(20, t.height));   // give it a width before it fills the card
+  t.fontSize = 13;
+  t.lineHeight = { unit: 'PIXELS', value: 19 };
+  t.fills = [{ type: 'SOLID', color: WHITE, opacity: 0.92 }];
+  t.textAutoResize = 'WIDTH_AND_HEIGHT';
   lab.appendChild(t);
-  t.layoutSizingHorizontal = 'FILL';
   applyTone(lab, '');   // default IF tag
   return lab;
 }
-// Bring any earlier IF block up to the unified compact neutral-dark Condition Card spec.
+// Bring any earlier IF block up to the concentric #26272B Condition Card spec.
 function styleIfBlock(lab, tone) {
   const inner = lab && lab.type === 'GROUP' ? lab.children[0] : lab;
   if (!inner || inner.type !== 'FRAME') return;
-  if (Math.abs(inner.width - BLOCK_WIDTH) > 1) {
-    inner.resize(BLOCK_WIDTH, Math.max(40, inner.height));
-    inner.counterAxisSizingMode = 'FIXED';
-    inner.primaryAxisSizingMode = 'AUTO';
-  }
-  setNum(inner, 'paddingLeft', 14);
-  setNum(inner, 'paddingRight', 14);
-  setNum(inner, 'paddingTop', 12);
-  setNum(inner, 'paddingBottom', 12);
+  setNum(inner, 'paddingLeft', 10);
+  setNum(inner, 'paddingRight', 10);
+  setNum(inner, 'paddingTop', 10);
+  setNum(inner, 'paddingBottom', 10);
   setNum(inner, 'itemSpacing', 8);
   setPaints(inner, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]);
-  setPaints(inner, 'strokes', [{ type: 'SOLID', color: WHITE, opacity: 0.12 }]);
+  setPaints(inner, 'strokes', [{ type: 'SOLID', color: WHITE, opacity: 0.08 }]);
   setNum(inner, 'strokeWeight', 1);
-  setNum(inner, 'cornerRadius', 12);
-  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.28 }, offset: { x: 0, y: 4 }, radius: 16, spread: 0, visible: true, blendMode: 'NORMAL' }]);
+  try { inner.strokeAlign = 'INSIDE'; } catch (e) { /* ignore */ }
+  setNum(inner, 'cornerRadius', 16);
+  setEffects(inner, [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.32 }, offset: { x: 0, y: 6 }, radius: 20, spread: 0, visible: true, blendMode: 'NORMAL' }]);
   const t = inner.findOne(n => n.name === 'Label text' && n.parent === inner);
   if (t) {
     try {
-      setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE }]);
+      setPaints(t, 'fills', [{ type: 'SOLID', color: WHITE, opacity: 0.92 }]);
       t.fontName = LABEL_FONT;
-      if (t.fontSize !== 14) t.fontSize = 14;
-      t.lineHeight = { unit: 'PIXELS', value: 20 };
-      t.layoutSizingHorizontal = 'FILL';
+      if (t.fontSize !== 13) t.fontSize = 13;
+      t.lineHeight = { unit: 'PIXELS', value: 19 };
+      sizeBlockText(inner, t);
     } catch (e) { /* font not loaded */ }
   }
   const tag = inner.findOne(n => n.name === 'Tag');
   if (tag) {
-    setNum(tag, 'cornerRadius', 10);
-    setNum(tag, 'paddingLeft', 8);
-    setNum(tag, 'paddingRight', 8);
+    setNum(tag, 'cornerRadius', 6);
+    setNum(tag, 'paddingLeft', 7);
+    setNum(tag, 'paddingRight', 7);
+    if (tag.strokes && tag.strokes.length) tag.strokes = [];
     if (tag.height !== 20) { tag.paddingTop = tag.paddingBottom = 0; tag.counterAxisSizingMode = 'FIXED'; tag.resize(tag.width, 20); tag.primaryAxisSizingMode = 'AUTO'; }
     const tagTxt = tag.findOne(n => n.type === 'TEXT');
     if (tagTxt) {
       try {
         tagTxt.fontName = LABEL_BOLD;
-        if (tagTxt.fontSize !== 11) tagTxt.fontSize = 11;
+        if (tagTxt.fontSize !== 10) tagTxt.fontSize = 10;
         tagTxt.lineHeight = { unit: 'PIXELS', value: 14 };
-        tagTxt.letterSpacing = { unit: 'PERCENT', value: 4 };
+        tagTxt.letterSpacing = { unit: 'PERCENT', value: 6 };
       } catch (e) { /* font not loaded */ }
     }
   }

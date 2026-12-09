@@ -82,7 +82,7 @@
 | 元素 | 字号 / 行高 / 字重 | 尺寸与间距 | 色彩与描边 | 阴影 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Label（行内标签）** | `12px / 16px` · `Inter Semi Bold (600)` | `padding: 4px 10px`，单行高 `24px`，`radius: 12px`，`maxW: 64–200px` 随缝隙自适应折行 | 填充 `mix(tone, #1F2124, 0.62)`，`1px` `tone` 描边，纯白文字 | 无 |
-| **Condition（IF 判断卡）** | 正文 `14px / 20px` · `Inter Medium (500)`<br>`IF` 徽标 `11px / 14px` · `Inter Semi Bold (600)`（`+4%` 字距） | 固定宽 **`200px`**，`padding: 12px 14px`，`itemSpacing: 8px`，`radius: 12px`；`IF` 徽标高 `20px`（`padding: 0 8px`，`radius: 10px`） | 卡片底 **`#1F2124`** + `1px white 12%` 描边；`IF` 徽标 `tone 20%` 填充 + `1px tone 75%` 描边 + 同色高亮文字 | `y: 4, blur: 16, black 28%` |
+| **Condition（IF 判断卡）** | 正文 `13px / 19px` · `Inter Medium (500)`（`white 92%`）<br>`IF` 徽标 `10px / 14px` · `Inter Semi Bold (600)`（`+6%` 字距） | **严格同心圆**：外圆角 **`16px`** = 内圆角 **`6px`** + 四周等距 **`padding: 10px`**；`itemSpacing: 8px`；自适应宽 **`120–210px`**（短文案不空洞，长文案自动折行）；`IF` 徽标高 `20px`（`padding: 0 7px`） | 卡片底 **`#26272B`** + `1px white 8%` 内描边；`IF` 徽标去双层描边，用 **`tone 15%` 清透底 + 提亮语义色字** | `y: 6, blur: 20, black 32%` |
 | **Branch（菱形分叉）** | 关联卡片同 Condition | 菱形 **`24 × 24px`**，`cornerRadius: 2`，`2px` 描边；卡片距菱形 `10px` | 继承原连线语义色，菱形底 `#1F2124` + `2px tone` 描边 | 卡片同 Condition |
 | **Callout Leader（游离牵引线）** | 无文字 | `Condition` / `Branch` 卡片距固定锚点（计算出的 Label 中心 `d.mid` 或 Branch 菱形中心）**`> 20px`** 时自动生长，`≤ 20px` 自动消失；`Label` 仍贴线不生牵引线 | **`1.25px` 同色 `65%` 透明柔和弧线（`[3, 3]` 细虚线 Cubic Bezier）** + 锚点端实心微圆点（`CIRCLE_FILLED`） | 无 |
 
