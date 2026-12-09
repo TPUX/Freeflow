@@ -678,3 +678,19 @@ test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup
   assert.equal(leaderIds.has('ld-1'), false);
   assert.deepEqual(removed.sort(), ['lab-1', 'ld-1', 'ov-e', 'ov-s']);
 });
+
+test('CanvasRenderer Seam: dragging a callout into another frame preserves its canvas position on the owner layer', () => {
+  const ownerParent = { id: 'owner-parent', offset: { x: 200, y: 300 }, appendChild(node) {
+    node.parent = this;
+    node.x = 0;
+    node.y = 0;
+  } };
+  const card = { parent: { id: 'unrelated-frame' }, absoluteTransform: [[1, 0, 471], [0, 1, 622]] };
+  const ctx = { parentOffset: parent => parent.offset };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src/04-renderer.js'), 'utf8'), ctx);
+  ctx.keepCalloutWithOwner(card, { parent: ownerParent });
+  assert.equal(card.parent, ownerParent);
+  assert.equal(card.x, 271);
+  assert.equal(card.y, 322);
+});

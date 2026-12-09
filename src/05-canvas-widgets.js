@@ -834,6 +834,7 @@ async function syncDiamondLeader(dia, blk, info) {
   if (!alive(dia)) return;
   if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
   if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  if (alive(blk)) keepCalloutWithOwner(blk, dia);
   const db = box(dia);
   const cb = alive(blk) ? box(blk) : null;
   const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;

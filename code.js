@@ -2339,6 +2339,16 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
   return ld.id;
 }
 
+function keepCalloutWithOwner(card, owner) {
+  const parent = owner.parent;
+  if (card.parent === parent) return;
+  const transform = card.absoluteTransform;
+  const off = parentOffset(parent);
+  parent.appendChild(card);
+  card.x = transform[0][2] - off.x;
+  card.y = transform[1][2] - off.y;
+}
+
 async function syncBlockLeaderLive(lab) {
   if (!alive(lab) || gpd(lab, 'style') !== 'block') return;
   const cid = gpd(lab, LABEL_KEY);
@@ -2347,7 +2357,8 @@ async function syncBlockLeaderLive(lab) {
   const d = alive(v) ? readData(v) : null;
   if (!d || !d.mid) return;
   const tone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
-  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, d.mid, tone, d.leaderId);
+  keepCalloutWithOwner(lab, v);
+  const nextId = await syncCalloutLeader(v.id, v.parent, lab, d.mid, tone, d.leaderId);
   if (nextId !== (d.leaderId || null)) {
     if (nextId) d.leaderId = nextId; else delete d.leaderId;
     writeData(v, d);
@@ -2445,7 +2456,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
     d.labelId = lab.id;
     labelIds.add(lab.id);
   } else {
-    if (lab.parent !== parent) parent.appendChild(lab);
+    keepCalloutWithOwner(lab, v);
     t = labelTextNode(lab);
     if (!t) { t = figma.createText(); t.name = 'Label text'; t.fontName = LABEL_BOLD; t.fontSize = 12; t.fills = [{ type: 'SOLID', color: WHITE }]; lab.children[0].appendChild(t); }
   }
@@ -3604,6 +3615,7 @@ async function syncDiamondLeader(dia, blk, info) {
   if (!alive(dia)) return;
   if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
   if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  if (alive(blk)) keepCalloutWithOwner(blk, dia);
   const db = box(dia);
   const cb = alive(blk) ? box(blk) : null;
   const anchor = (db && cb) ? computeDiamondLeaderAnchor(cb, db) : null;
