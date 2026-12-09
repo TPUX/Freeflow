@@ -100,16 +100,19 @@ function countVertInGap(lo, hi, y1, y2, others) {
 }
 
 // Check if horizontal line at y over [x1, x2] collides with any horizontal segment in `others`.
-function hasHorizOverlap(y, x1, x2, others, minGap) {
+// `minOverlapLen` prevents adding extra bends for tiny short overlaps near a frame entrance.
+function hasHorizOverlap(y, x1, x2, others, minGap, minOverlapLen) {
   if (!others || !others.length) return false;
-  const tol = minGap || 12;
+  const tol = minGap || 6;
+  const needLen = minOverlapLen != null ? minOverlapLen : 8;
   const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
   for (const pts of others) {
     if (!pts || pts.length < 2) continue;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (Math.abs(a.y - b.y) > 1) continue;
-      if (Math.abs(a.y - y) < tol && Math.max(lo, Math.min(a.x, b.x)) < Math.min(hi, Math.max(a.x, b.x)) - 8) return true;
+      const ov = Math.min(hi, Math.max(a.x, b.x)) - Math.max(lo, Math.min(a.x, b.x));
+      if (Math.abs(a.y - y) < tol && ov > needLen) return true;
     }
   }
   return false;
@@ -158,12 +161,13 @@ function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
   const gapW = Math.max(0, hi - lo);
   const vCount = countVertInGap(lo - 16, hi + 16, p0.y, p3.y, others);
   const pitch = computeVerticalStemPitch(gapW, vCount, strokeWidth);
-  const tol = Math.max(8, Math.floor(pitch * 0.75));
-  if (hasVertOverlap(mx, p0.y, p3.y, others, tol)) {
+  const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
+  const candTol = Math.max(8, Math.floor(pitch * 0.75));
+  if (hasVertOverlap(mx, p0.y, p3.y, others, strictTol)) {
     for (let k = 1; k <= 6; k++) {
       for (const sign of [1, -1]) {
         const cand = mx + sign * k * pitch;
-        if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others, tol)) {
+        if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others, candTol)) {
           return cand;
         }
       }
@@ -173,15 +177,17 @@ function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
 }
 
 // Pick a non-overlapping horizontal lane Y with dynamic tiered pitch (24 / 18 / 14px).
+// Only offsets when truly stacked (< 6px) over a long corridor (> 60px) to avoid unnecessary zigzags.
 function pickFreeLaneY(targetY, x1, x2, others, strokeWidth) {
+  const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
+  if (!hasHorizOverlap(targetY, x1, x2, others, strictTol, 60)) return targetY;
   const hCount = countHorizInCorridor(targetY, x1, x2, others);
   const pitch = computeHorizontalPitch(hCount, strokeWidth);
-  const tol = Math.max(8, Math.floor(pitch * 0.75));
-  if (!hasHorizOverlap(targetY, x1, x2, others, tol)) return targetY;
+  const candTol = Math.max(8, Math.floor(pitch * 0.75));
   for (let k = 1; k <= 6; k++) {
     for (const sign of [1, -1]) {
       const cand = targetY + sign * k * pitch;
-      if (!hasHorizOverlap(cand, x1, x2, others, tol)) return cand;
+      if (!hasHorizOverlap(cand, x1, x2, others, candTol, 12)) return cand;
     }
   }
   return targetY;
@@ -602,5 +608,111 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
     .filter(g => g.len >= maxLen - 12)
     .sort((x, y) => x.dist - y.dist)[0];
   return { x: best.x, y: best.y, dir: best.dir };
+}
+
+// Pure CAD-style crossing break helper:
+// Horizontal segments stay continuous; vertical segments break cleanly around perpendicular
+// horizontal crossings in `others`, leaving a clear gap inside the same single VectorNetwork.
+function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
+  const r = Math.max(0, Number(radius) || 0);
+  const gh = Math.max(5, Number(gapHalf) || 6);
+  const lastIdx = verts.length - 1;
+  if (!verts || verts.length < 2) return { vertices: [], segments: [] };
+
+  const hSegs = [];
+  if (others && others.length) {
+    for (const pts of others) {
+      if (!pts || pts.length < 2) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 1) {
+          hSegs.push({ y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
+        }
+      }
+    }
+  }
+
+  const chains = [];
+  let cur = [{ x: verts[0].x, y: verts[0].y, isStart: true, isEnd: lastIdx === 0, corner: false }];
+
+  for (let i = 0; i < lastIdx; i++) {
+    const a = verts[i], b = verts[i + 1];
+    const bIsEnd = i + 1 === lastIdx;
+    const bCorner = !bIsEnd;
+    const isVert = Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 1;
+
+    if (!isVert || !hSegs.length) {
+      cur.push({ x: b.x, y: b.y, isStart: false, isEnd: bIsEnd, corner: bCorner });
+      continue;
+    }
+
+    const yMin = Math.min(a.y, b.y), yMax = Math.max(a.y, b.y);
+    const cuts = [];
+    for (const h of hSegs) {
+      if (a.x > h.x1 + 1 && a.x < h.x2 - 1 && h.y > yMin + 2 && h.y < yMax - 2) {
+        cuts.push([Math.max(yMin + 1, h.y - gh), Math.min(yMax - 1, h.y + gh)]);
+      }
+    }
+    if (!cuts.length) {
+      cur.push({ x: b.x, y: b.y, isStart: false, isEnd: bIsEnd, corner: bCorner });
+      continue;
+    }
+
+    cuts.sort((u, v) => u[0] - v[0]);
+    const merged = [];
+    for (const c of cuts) {
+      if (!merged.length || c[0] > merged[merged.length - 1][1] + 1) merged.push([c[0], c[1]]);
+      else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], c[1]);
+    }
+
+    const down = b.y > a.y;
+    const ordered = down ? merged : merged.slice().reverse().map(c => [c[1], c[0]]);
+    for (const [cutStart, cutEnd] of ordered) {
+      if (Math.abs(cutStart - cur[cur.length - 1].y) > 0.5) {
+        cur.push({ x: a.x, y: cutStart, isStart: false, isEnd: false, corner: false });
+      }
+      if (cur.length >= 2) chains.push(cur);
+      cur = [{ x: a.x, y: cutEnd, isStart: false, isEnd: false, corner: false }];
+    }
+    if (Math.abs(b.y - cur[cur.length - 1].y) > 0.5 || bIsEnd || bCorner) {
+      cur.push({ x: b.x, y: b.y, isStart: false, isEnd: bIsEnd, corner: bCorner });
+    }
+  }
+  if (cur.length >= 2) chains.push(cur);
+
+  const outVerts = [];
+  const outSegs = [];
+  for (const chain of chains) {
+    const base = outVerts.length;
+    for (let i = 0; i < chain.length; i++) {
+      const p = chain[i];
+      outVerts.push({
+        x: p.x,
+        y: p.y,
+        isStart: p.isStart,
+        isEnd: p.isEnd,
+        cornerRadius: (p.corner && i > 0 && i < chain.length - 1) ? r : 0
+      });
+      if (i > 0) outSegs.push({ start: base + i - 1, end: base + i });
+    }
+  }
+  return { vertices: outVerts, segments: outSegs };
+}
+
+// Helper: does polyline `ptsA`'s horizontal segments cross `ptsB`'s vertical segments?
+function hasHorizCrossingVert(ptsA, ptsB) {
+  if (!ptsA || ptsA.length < 2 || !ptsB || ptsB.length < 2) return false;
+  for (let i = 0; i < ptsA.length - 1; i++) {
+    const a1 = ptsA[i], a2 = ptsA[i + 1];
+    if (Math.abs(a1.y - a2.y) >= 0.5 || Math.abs(a1.x - a2.x) <= 1) continue;
+    const xLo = Math.min(a1.x, a2.x), xHi = Math.max(a1.x, a2.x), hy = a1.y;
+    for (let j = 0; j < ptsB.length - 1; j++) {
+      const b1 = ptsB[j], b2 = ptsB[j + 1];
+      if (Math.abs(b1.x - b2.x) >= 0.5 || Math.abs(b1.y - b2.y) <= 1) continue;
+      const yLo = Math.min(b1.y, b2.y), yHi = Math.max(b1.y, b2.y), vx = b1.x;
+      if (vx > xLo + 1 && vx < xHi - 1 && hy > yLo + 2 && hy < yHi - 2) return true;
+    }
+  }
+  return false;
 }
 

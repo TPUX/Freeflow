@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps };', ctx);
   return ctx.__exports;
 }
 
@@ -190,4 +190,47 @@ test('InlineLabelSessionModule: enforces empty/untouched placeholder auto-delete
     assert.equal(session.isActive('c4'), true);
     assert.equal(calls.length, 1);
   }
+});
+
+test('RoutingModule: avoids unnecessary 4-bend zigzags when lines are already separated or short', () => {
+  const { route } = loadRoutingModule();
+  const F1 = { x: 0, y: 0, w: 300, h: 800 };
+  const F2 = { x: 500, y: 0, w: 300, h: 800 };
+  const rect1 = { x: 60, y: 120, w: 180, h: 80 };
+  // Another line crosses horizontally at y = 410 (10px away from F2 center y = 400)
+  const existing = [[{ x: 240, y: 260 }, { x: 400, y: 260 }, { x: 400, y: 410 }, { x: 1000, y: 410 }]];
+  const res = route(
+    rect1, F2,
+    { path: 'elbow', startSide: 'right', endSide: 'left', routing: 'direct', width: 2, _directFrames: [] },
+    F1, F2, null, existing
+  );
+  const pts = Array.from(res.verts);
+  // Should stay a clean 2-bend Z shape (4 vertices), NOT a 4-bend staircase (6 vertices)
+  assert.equal(pts.length, 4, `expected 4-vertex Z shape, got ${pts.length} vertices`);
+});
+
+test('RoutingModule: buildElbowNetworkWithGaps breaks vertical segments at horizontal crossings cleanly', () => {
+  const { buildElbowNetworkWithGaps } = loadRoutingModule();
+  // Vertical stem at x=400 from y=160 down to y=400
+  const verts = [
+    { x: 300, y: 160 },
+    { x: 400, y: 160 },
+    { x: 400, y: 400 },
+    { x: 500, y: 400 }
+  ];
+  // Another line crosses horizontally at y=300 from x=240 to x=600
+  const others = [[{ x: 240, y: 300 }, { x: 600, y: 300 }]];
+  const net = buildElbowNetworkWithGaps(verts, others, 6, 8);
+  // 4 original vertices + 2 cut vertices = 6 vertices; 2 chains => 4 segments (broken between y=294 and y=306)
+  assert.equal(net.vertices.length, 6);
+  assert.equal(net.segments.length, 4);
+  assert.equal(net.vertices[0].isStart, true);
+  assert.equal(net.vertices[5].isEnd, true);
+  // Original corners keep radius 8; cut endpoints have radius 0
+  assert.equal(net.vertices[1].cornerRadius, 8);
+  assert.equal(net.vertices[2].cornerRadius, 0);
+  assert.equal(net.vertices[2].y, 294);
+  assert.equal(net.vertices[3].y, 306);
+  assert.equal(net.vertices[3].cornerRadius, 0);
+  assert.equal(net.vertices[4].cornerRadius, 8);
 });

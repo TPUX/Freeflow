@@ -149,6 +149,7 @@ async function draw(v) {
     }
   }
 
+  const w = Math.max(0.5, Number(s.width) || 1);
   const mainVerts = putMainInFront ? g.verts : tunnel.main;
   const mainSegs = (putMainInFront || s.path !== 'elbow')
     ? g.segs
@@ -160,21 +161,39 @@ async function draw(v) {
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
-  const last = mainVerts.length - 1;
   const hasStartOv = !putMainInFront && !!tunnel.startSeg;
   const hasEndOv = !putMainInFront && !!tunnel.endSeg;
-  const vertices = mainVerts.map((p, i) => ({
-    x: p.x - minX,
-    y: p.y - minY,
-    strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
-    strokeJoin: 'ROUND',
-    cornerRadius: (s.path === 'elbow' && i > 0 && i < last) ? Math.max(0, Number(s.radius) || 0) : 0
-  }));
-  const segments = mainSegs.map(sg => ({
-    start: sg.start, end: sg.end,
-    tangentStart: sg.tangentStart || { x: 0, y: 0 },
-    tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
-  }));
+  let vertices, segments;
+  if (s.path === 'elbow') {
+    const gapHalf = Math.max(6, Math.round(w * 3));
+    const net = buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius);
+    vertices = net.vertices.map(p => ({
+      x: p.x - minX,
+      y: p.y - minY,
+      strokeCap: p.isStart ? (hasStartOv ? 'NONE' : s.startCap) : p.isEnd ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
+      strokeJoin: 'ROUND',
+      cornerRadius: p.cornerRadius
+    }));
+    segments = net.segments.map(sg => ({
+      start: sg.start, end: sg.end,
+      tangentStart: { x: 0, y: 0 },
+      tangentEnd: { x: 0, y: 0 }
+    }));
+  } else {
+    const last = mainVerts.length - 1;
+    vertices = mainVerts.map((p, i) => ({
+      x: p.x - minX,
+      y: p.y - minY,
+      strokeCap: i === 0 ? (hasStartOv ? 'NONE' : s.startCap) : i === last ? (hasEndOv ? 'NONE' : s.endCap) : 'NONE',
+      strokeJoin: 'ROUND',
+      cornerRadius: 0
+    }));
+    segments = mainSegs.map(sg => ({
+      start: sg.start, end: sg.end,
+      tangentStart: sg.tangentStart || { x: 0, y: 0 },
+      tangentEnd: sg.tangentEnd || { x: 0, y: 0 }
+    }));
+  }
 
   try {
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
@@ -183,7 +202,6 @@ async function draw(v) {
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
 
-  const w = Math.max(0.5, Number(s.width) || 1);
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
@@ -193,18 +211,45 @@ async function draw(v) {
   await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
 
+  const prevPts = Array.isArray(d.pts) ? d.pts : null;
+  const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  const ptsChanged = JSON.stringify(prevPts) !== JSON.stringify(newPts);
   d.sig = sigOf(A, B);
   d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
-  d.pts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  d.pts = newPts;
+  linePts.set(v.id, newPts);
   writeData(v, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
   // once more so it runs cleanly beside them.
   const before = pendingIds.size;
   reslot(slotA.list, 'from', v.id); reslot(slotB.list, 'to', v.id);
-  if (pendingIds.size > before) {
+  const didReslot = pendingIds.size > before;
+  if (ptsChanged && s.path === 'elbow') {
+    // Notify any peer whose vertical segment crosses (or used to cross) this line's horizontal segment
+    // so its CAD crossing gap updates (or heals) in one single pass without looping.
+    const peersToUpdate = [];
+    linePts.forEach((opts, oid) => {
+      if (oid === v.id || !connectorIds.has(oid)) return;
+      if (hasHorizCrossingVert(newPts, opts) || hasHorizCrossingVert(prevPts, opts)) {
+        peersToUpdate.push(oid);
+      }
+    });
+    for (const oid of peersToUpdate) {
+      const peer = await figma.getNodeByIdAsync(oid);
+      const pd = alive(peer) ? readData(peer) : null;
+      if (pd) {
+        pd.ver = -1;
+        writeData(peer, pd);
+        pendingIds.add(oid);
+      }
+    }
+  }
+  if (didReslot) {
     d.ver = -1; writeData(v, d); pendingIds.add(v.id);
+  }
+  if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
   await placeLabel(v, d, labelMid, labelDir, s);
