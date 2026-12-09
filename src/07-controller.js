@@ -594,16 +594,16 @@ function onNodeChange(e) {
   for (const c of e.nodeChanges) {
     if (labelIds.has(c.id) || tipIds.has(c.id) || leaderIds.has(c.id)) continue;
     // Detect designer manual edits / deletes on connector vectors
+    // Never drop PROPERTY_CHANGE by a blind 250ms timer: ConnectorGeometry.interpretManualEdit
+    // compares against d.renderedVerts (exact committed geometry) to ignore our own echoes cleanly.
     if (connectorIds.has(c.id)) {
-      if (ConnectorRepository.isSelfWrite(c.id)) continue;
       if (c.type === 'DELETE') {
+        if (ConnectorRepository.isSelfWrite(c.id)) continue;
         ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
       if (c.type === 'PROPERTY_CHANGE') {
         const props = c.properties || [];
-        // Figma VectorNode resizes may emit 'vectorPaths' / 'vectorData' / 'size' rather than 'height';
-        // ignore only pure non-geometric metadata/style props and let ConnectorGeometry verify actual drift.
         const nonGeomOnly = props.length > 0 && props.every(p =>
           p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
           p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
@@ -671,6 +671,20 @@ function watch(page) {
 // ---------- selection tracking ----------
 async function onSelectionChange(snapshot) {
   const sel = (snapshot || figma.currentPage.selection).filter(n => alive(n));
+  // Safety net: if a previously selected connector drifted (e.g. missed nodechange during drag), reconcile it now
+  if (lastSelIds && lastSelIds.length) {
+    let drifted = false;
+    for (const prevId of lastSelIds) {
+      if (!connectorIds.has(prevId)) continue;
+      const pv = await figma.getNodeByIdAsync(prevId);
+      const pd = alive(pv) ? readData(pv) : null;
+      if (pd && ConnectorRepository.hasBoxDrifted(pv, pd)) {
+        pendingManualEditIds.add(prevId);
+        drifted = true;
+      }
+    }
+    if (drifted) schedule();
+  }
   if (retargetIds && sel.length === 1 && !isOurs(sel[0]) && box(sel[0]) && retargetIds.indexOf(sel[0].id) === -1) {
     await retargetTo(sel[0]);
     await postState();

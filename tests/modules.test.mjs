@@ -605,6 +605,33 @@ test('ConnectorGeometry Seam: enforces 0px split-Z continuity invariant across n
     curSegs: []
   });
   assert.deepEqual({ kind: vEnd.kind, endOffset: vEnd.endOffset }, { kind: 'end', endOffset: -200 });
+
+  // 4. CAD-gap split orange line (6 rendered vertices, 4 logical mainPts):
+  //    (a) exact echo -> 'none', (b) rigid move -> 'snap-back', (c) dragging 49px lower half -> 'bend'
+  const orangeRendered = [
+    { x: 1205, y: -1715 }, { x: 1422, y: -1715 }, { x: 1422, y: -1595 },
+    { x: 1422, y: -1587 }, { x: 1422, y: -1538 }, { x: 1639, y: -1538 }
+  ];
+  const orangeData = {
+    mainPts: [{ x: 1205, y: -1715 }, { x: 1422, y: -1715 }, { x: 1422, y: -1538 }, { x: 1639, y: -1538 }],
+    renderedVerts: orangeRendered,
+    mainBox: [1205, -1715, 434, 178],
+    sb: 'left'
+  };
+  const orangeBox = { x: 1205, y: -1715, w: 434, h: 178 };
+  // (a) exact echo -> none
+  assert.equal(ConnectorGeometry.interpretManualEdit(orangeData, { curBox: orangeBox, curVerts: orangeRendered, curSegs: [] }).kind, 'none');
+  // (b) rigid translation -> snap-back (never mistaken for bend)
+  const movedOrange = orangeRendered.map(p => ({ x: p.x + 40, y: p.y + 20 }));
+  assert.equal(ConnectorGeometry.interpretManualEdit(orangeData, {
+    curBox: { x: 1245, y: -1695, w: 434, h: 178 }, curVerts: movedOrange, curSegs: []
+  }).kind, 'snap-back');
+  // (c) dragging only the 49px lower sub-segment (indices 3 & 4) right by +28px -> extracts dx=+28!
+  const draggedLower = orangeRendered.map((p, i) => (i === 3 || i === 4) ? { x: p.x + 28, y: p.y } : p);
+  const vOrange = ConnectorGeometry.interpretManualEdit(orangeData, {
+    curBox: orangeBox, curVerts: draggedLower, curSegs: []
+  });
+  assert.deepEqual({ kind: vOrange.kind, dx: vOrange.bendOffset.dx, dy: vOrange.bendOffset.dy }, { kind: 'bend', dx: 28, dy: 0 });
 });
 
 test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup strictly synchronized', async () => {

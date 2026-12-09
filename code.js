@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 37;   // 37: Stage 1 Deep Module ConnectorGeometry with hard continuity invariant enforcement
+const RENDER_VERSION = 38;   // 38: renderedVerts snapshot echo check (zero 250ms drop) & CAD-split sub-segment drag support
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1604,80 +1604,88 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
 }
 
 // Pure helper: extract the designer's intended channel offset { dx, dy } after a manual resize,
-// segment drag, or single corner-vertex drag of the connector's main vector. Returns null for
-// rigid translations (accidental move) or negligible changes so the caller snaps cleanly back.
-function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, curBox, expBox, curVerts) {
-  if (!Array.isArray(curSegs) || !curSegs.length || !Array.isArray(expectedMainPts) || expectedMainPts.length < 4) {
+// segment drag, CAD-split sub-segment drag, or single corner-vertex drag.
+// Uses `refVerts` (the exact last rendered vertices, including CAD gap vertices) for 1:1 diffing.
+function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, curBox, expBox, curVerts, refVerts) {
+  if (!Array.isArray(expectedMainPts) || expectedMainPts.length < 4) {
     return null;
   }
-  // Rigid translation check: same width & height within 1px while x/y shifted -> accidental Move, not channel resize
+  const hasRef = Array.isArray(refVerts) && Array.isArray(curVerts) && curVerts.length === refVerts.length && refVerts.length >= 2;
+  // Rigid translation check: same width & height within 1px while every vertex shifted identically -> accidental Move
   if (curBox && expBox) {
     const dw = Math.abs(curBox.w - expBox.w), dh = Math.abs(curBox.h - expBox.h);
     const tx = curBox.x - expBox.x, ty = curBox.y - expBox.y;
     if (dw <= 1 && dh <= 1 && (Math.abs(tx) > 1 || Math.abs(ty) > 1)) {
-      const expSegs = [];
-      for (let i = 0; i < expectedMainPts.length - 1; i++) {
-        expSegs.push([expectedMainPts[i], expectedMainPts[i + 1]]);
+      if (hasRef) {
+        const allRigid = curVerts.every((p, i) =>
+          Math.abs((p.x - tx) - refVerts[i].x) <= 1.5 && Math.abs((p.y - ty) - refVerts[i].y) <= 1.5
+        );
+        if (allRigid) return null;
+      } else if (Array.isArray(curSegs) && curSegs.length) {
+        const expSegs = [];
+        for (let i = 0; i < expectedMainPts.length - 1; i++) {
+          expSegs.push([expectedMainPts[i], expectedMainPts[i + 1]]);
+        }
+        const allRigid = curSegs.every(([a, b]) =>
+          expSegs.some(([ea, eb]) =>
+            (Math.abs((a.x - tx) - ea.x) <= 1.5 && Math.abs((a.y - ty) - ea.y) <= 1.5 &&
+             Math.abs((b.x - tx) - eb.x) <= 1.5 && Math.abs((b.y - ty) - eb.y) <= 1.5) ||
+            (Math.abs((a.x - tx) - eb.x) <= 1.5 && Math.abs((a.y - ty) - eb.y) <= 1.5 &&
+             Math.abs((b.x - tx) - ea.x) <= 1.5 && Math.abs((b.y - ty) - ea.y) <= 1.5)
+          )
+        );
+        if (allRigid) return null;
       }
-      const allRigid = curSegs.every(([a, b]) =>
-        expSegs.some(([ea, eb]) =>
-          (Math.abs((a.x - tx) - ea.x) <= 1.5 && Math.abs((a.y - ty) - ea.y) <= 1.5 &&
-           Math.abs((b.x - tx) - eb.x) <= 1.5 && Math.abs((b.y - ty) - eb.y) <= 1.5) ||
-          (Math.abs((a.x - tx) - eb.x) <= 1.5 && Math.abs((a.y - ty) - eb.y) <= 1.5 &&
-           Math.abs((b.x - tx) - ea.x) <= 1.5 && Math.abs((b.y - ty) - ea.y) <= 1.5)
-        )
-      );
-      if (allRigid) return null;
     }
   }
 
   const { horiz, vert } = findInteriorChannels(expectedMainPts);
   let deltaX = 0, deltaY = 0;
 
-  // Fast & exact path when vertex count matches 1:1 (handles bounding-box resize, segment drag,
-  // AND dragging a single corner vertex without ever confusing opposite-side stubs).
-  if (Array.isArray(curVerts) && curVerts.length === expectedMainPts.length) {
-    if (horiz) {
-      const dy0 = curVerts[horiz.i].y - expectedMainPts[horiz.i].y;
-      const dy1 = curVerts[horiz.i + 1].y - expectedMainPts[horiz.i + 1].y;
-      deltaY = Math.abs(dy0) >= Math.abs(dy1) ? dy0 : dy1;
+  // Unified 1:1 vertex diff path (works identically for 4-pt, 5-pt, AND 6/8-pt CAD-gap-split vectors):
+  // inspect every interior vertex that originally belonged to the logical horiz/vert channel and pick
+  // the largest actual movement — so dragging either the 120px OR 49px CAD-split half moves the whole channel.
+  const baseRef = hasRef ? refVerts : (Array.isArray(curVerts) && curVerts.length === expectedMainPts.length ? expectedMainPts : null);
+  if (baseRef) {
+    for (let k = 1; k < baseRef.length - 1; k++) {
+      const rp = baseRef[k], cp = curVerts[k];
+      if (horiz && Math.abs(rp.y - horiz.y) <= 1.5 && rp.x >= horiz.x1 - 1.5 && rp.x <= horiz.x2 + 1.5) {
+        const dy = cp.y - rp.y;
+        if (Math.abs(dy) > Math.abs(deltaY)) deltaY = dy;
+      }
+      if (vert && Math.abs(rp.x - vert.x) <= 1.5 && rp.y >= vert.y1 - 1.5 && rp.y <= vert.y2 + 1.5) {
+        const dx = cp.x - rp.x;
+        if (Math.abs(dx) > Math.abs(deltaX)) deltaX = dx;
+      }
     }
-    if (vert) {
-      const dx0 = curVerts[vert.i].x - expectedMainPts[vert.i].x;
-      const dx1 = curVerts[vert.i + 1].x - expectedMainPts[vert.i + 1].x;
-      deltaX = Math.abs(dx0) >= Math.abs(dx1) ? dx0 : dx1;
-    }
-  } else {
-    // Fallback when CAD crossing gaps split segments into extra vertices:
-    // skip endpoint stubs (segments touching first/last vertex) so opposite-side stubs never alias.
+  } else if (Array.isArray(curSegs) && curSegs.length) {
+    // Fallback when vertex count changed (e.g. user inserted/deleted a vertex):
+    // among all non-endpoint overlapping sub-segments, pick the one with the largest actual movement.
     const startV = curVerts && curVerts.length ? curVerts[0] : null;
     const endV = curVerts && curVerts.length ? curVerts[curVerts.length - 1] : null;
     const isEndPt = p => (startV && Math.hypot(p.x - startV.x, p.y - startV.y) < 1) ||
                          (endV && Math.hypot(p.x - endV.x, p.y - endV.y) < 1);
     if (horiz) {
-      let bestOv = 0, bestY = null;
       for (let i = 0; i < curSegs.length; i++) {
         const a = curSegs[i][0], b = curSegs[i][1];
         if (isEndPt(a) || isEndPt(b)) continue;
         if (Math.abs(a.y - b.y) > 1 || Math.abs(a.x - b.x) < 2) continue;
         const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
-        const ov = Math.min(x2, horiz.x2) - Math.max(x1, horiz.x1);
-        if (ov > bestOv) { bestOv = ov; bestY = (a.y + b.y) / 2; }
+        if (Math.min(x2, horiz.x2) - Math.max(x1, horiz.x1) <= 2) continue;
+        const dy = (a.y + b.y) / 2 - horiz.y;
+        if (Math.abs(dy) > Math.abs(deltaY)) deltaY = dy;
       }
-      if (bestY !== null) deltaY = bestY - horiz.y;
     }
-
     if (vert) {
-      let bestOv = 0, bestX = null;
       for (let i = 0; i < curSegs.length; i++) {
         const a = curSegs[i][0], b = curSegs[i][1];
         if (isEndPt(a) || isEndPt(b)) continue;
         if (Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) < 2) continue;
         const y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
-        const ov = Math.min(y2, vert.y2) - Math.max(y1, vert.y1);
-        if (ov > bestOv) { bestOv = ov; bestX = (a.x + b.x) / 2; }
+        if (Math.min(y2, vert.y2) - Math.max(y1, vert.y1) <= 2) continue;
+        const dx = (a.x + b.x) / 2 - vert.x;
+        if (Math.abs(dx) > Math.abs(deltaX)) deltaX = dx;
       }
-      if (bestX !== null) deltaX = bestX - vert.x;
     }
   }
 
@@ -1883,7 +1891,7 @@ const ConnectorGeometry = {
   },
 
   interpretManualEdit(prevData, liveEdit) {
-    const { mainPts, mainBox, sb, bendOffset, endOffset } = prevData || {};
+    const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset } = prevData || {};
     const { curBox, curVerts, curSegs } = liveEdit || {};
     if (!Array.isArray(mainPts) || mainPts.length < 3 || !Array.isArray(mainBox) || !curBox) {
       return { kind: 'snap-back' };
@@ -1891,21 +1899,24 @@ const ConnectorGeometry = {
     const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };
     const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
       Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
+    const refVerts = (Array.isArray(renderedVerts) && renderedVerts.length >= 2) ? renderedVerts : mainPts;
+
+    // Exact geometric echo check against last committed renderedVerts (replaces blind 250ms timer drop)
+    if (boxUnchanged && Array.isArray(curVerts) && curVerts.length === refVerts.length) {
+      const exactEcho = curVerts.every((p, i) =>
+        Math.abs(p.x - refVerts[i].x) <= 1.2 && Math.abs(p.y - refVerts[i].y) <= 1.2
+      );
+      if (exactEcho) return { kind: 'none' };
+    }
 
     if (mainPts.length === 3) {
       const nextEnd = extractLShapeEndOffset(curVerts, mainPts, sb, endOffset, curBox, expBox);
       if (nextEnd !== null) return { kind: 'end', endOffset: nextEnd };
     } else {
-      const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts);
+      const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts, refVerts);
       if (nextBend) return { kind: 'bend', bendOffset: nextBend };
     }
 
-    if (boxUnchanged) {
-      const vertsDrifted = (curVerts || []).some(p =>
-        !mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
-      );
-      if (!vertsDrifted) return { kind: 'none' };
-    }
     return { kind: 'snap-back' };
   },
 
@@ -2107,6 +2118,7 @@ async function projectPlanToVector(v, plan, s, w) {
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
+  return vertices.map(vt => ({ x: Math.round(minX + vt.x), y: Math.round(minY + vt.y) }));
 }
 
 // ---------- drawing ----------
@@ -2147,7 +2159,7 @@ async function draw(v) {
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
-  await projectPlanToVector(v, plan, s, w);
+  const renderedVerts = await projectPlanToVector(v, plan, s, w);
   setName(v, formatConnectorName(a, b));
   await syncOverlaySegment(v, d, 'startOverlayId', plan.startSeg, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', plan.endSeg, 'NONE', s.endCap, s, w);
@@ -2171,6 +2183,7 @@ async function draw(v) {
   d.mid = { x: labelMid.x, y: labelMid.y };
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  d.renderedVerts = renderedVerts;
   d.mainBox = plan.mainBox;
   ConnectorRepository.syncChildren(v.id, d);
   linePts.set(v.id, newPts);
@@ -4459,16 +4472,16 @@ function onNodeChange(e) {
   for (const c of e.nodeChanges) {
     if (labelIds.has(c.id) || tipIds.has(c.id) || leaderIds.has(c.id)) continue;
     // Detect designer manual edits / deletes on connector vectors
+    // Never drop PROPERTY_CHANGE by a blind 250ms timer: ConnectorGeometry.interpretManualEdit
+    // compares against d.renderedVerts (exact committed geometry) to ignore our own echoes cleanly.
     if (connectorIds.has(c.id)) {
-      if (ConnectorRepository.isSelfWrite(c.id)) continue;
       if (c.type === 'DELETE') {
+        if (ConnectorRepository.isSelfWrite(c.id)) continue;
         ConnectorRepository.cleanupConnectorArtifacts(c.id, null);
         continue;
       }
       if (c.type === 'PROPERTY_CHANGE') {
         const props = c.properties || [];
-        // Figma VectorNode resizes may emit 'vectorPaths' / 'vectorData' / 'size' rather than 'height';
-        // ignore only pure non-geometric metadata/style props and let ConnectorGeometry verify actual drift.
         const nonGeomOnly = props.length > 0 && props.every(p =>
           p === 'pluginData' || p === 'sharedPluginData' || p === 'name' ||
           p === 'strokes' || p === 'strokeWeight' || p === 'dashPattern' || p === 'fills' || p === 'opacity'
@@ -4536,6 +4549,20 @@ function watch(page) {
 // ---------- selection tracking ----------
 async function onSelectionChange(snapshot) {
   const sel = (snapshot || figma.currentPage.selection).filter(n => alive(n));
+  // Safety net: if a previously selected connector drifted (e.g. missed nodechange during drag), reconcile it now
+  if (lastSelIds && lastSelIds.length) {
+    let drifted = false;
+    for (const prevId of lastSelIds) {
+      if (!connectorIds.has(prevId)) continue;
+      const pv = await figma.getNodeByIdAsync(prevId);
+      const pd = alive(pv) ? readData(pv) : null;
+      if (pd && ConnectorRepository.hasBoxDrifted(pv, pd)) {
+        pendingManualEditIds.add(prevId);
+        drifted = true;
+      }
+    }
+    if (drifted) schedule();
+  }
   if (retargetIds && sel.length === 1 && !isOurs(sel[0]) && box(sel[0]) && retargetIds.indexOf(sel[0].id) === -1) {
     await retargetTo(sel[0]);
     await postState();
@@ -5050,7 +5077,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '42';
+const ENGINE_VERSION = '43';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

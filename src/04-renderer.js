@@ -191,6 +191,7 @@ async function projectPlanToVector(v, plan, s, w) {
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
+  return vertices.map(vt => ({ x: Math.round(minX + vt.x), y: Math.round(minY + vt.y) }));
 }
 
 // ---------- drawing ----------
@@ -231,7 +232,7 @@ async function draw(v) {
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
-  await projectPlanToVector(v, plan, s, w);
+  const renderedVerts = await projectPlanToVector(v, plan, s, w);
   setName(v, formatConnectorName(a, b));
   await syncOverlaySegment(v, d, 'startOverlayId', plan.startSeg, s.startCap, 'NONE', s, w);
   await syncOverlaySegment(v, d, 'endOverlayId', plan.endSeg, 'NONE', s.endCap, s, w);
@@ -255,6 +256,7 @@ async function draw(v) {
   d.mid = { x: labelMid.x, y: labelMid.y };
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  d.renderedVerts = renderedVerts;
   d.mainBox = plan.mainBox;
   ConnectorRepository.syncChildren(v.id, d);
   linePts.set(v.id, newPts);
