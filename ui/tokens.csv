@@ -5,13 +5,13 @@ token,category,role,value,figma_var,usage
 --fc-bg-control-active,color,Segmented active,#2c2c2c,--figma-color-bg,Selected segment thumb inside segmented control
 --fc-bg-brand,color,Brand accent,#0d99ff,--figma-color-bg-brand,Active Toggle Switch track / primary armed action / focus ring
 --fc-bg-brand-hover,color,Brand accent hover,#007be5,--figma-color-bg-brand-hover,Hover state on brand-filled buttons
---fc-bg-brand-subtle,color,Brand subtle fill,rgba(13,153,255,0.16),--figma-color-bg-selected,Selected preset chip background & active anchor badge
+--fc-bg-brand-subtle,color,Brand subtle fill,"rgba(13,153,255,0.16)",--figma-color-bg-selected,Selected preset chip background & active anchor badge
 --fc-text-primary,color,Primary text,#ffffff,--figma-color-text,Section headers / input values / active labels
---fc-text-secondary,color,Secondary text,rgba(255,255,255,0.7),--figma-color-text-secondary,Property labels / inactive control icons / helper text
---fc-text-tertiary,color,Tertiary text,rgba(255,255,255,0.45),--figma-color-text-tertiary,Input prefixes / placeholders / disabled labels
+--fc-text-secondary,color,Secondary text,"rgba(255,255,255,0.7)",--figma-color-text-secondary,Property labels / inactive control icons / helper text
+--fc-text-tertiary,color,Tertiary text,"rgba(255,255,255,0.45)",--figma-color-text-tertiary,Input prefixes / placeholders / disabled labels
 --fc-text-onbrand,color,Text on brand,#ffffff,--figma-color-text-onbrand,Text & icons on brand-filled controls
---fc-border-divider,color,Section divider,rgba(255,255,255,0.08),--figma-color-border,1px horizontal hairline separating inspector sections
---fc-border-control,color,Control hover border,rgba(255,255,255,0.16),--figma-color-border-strong,Subtle 1px outline shown on control hover (never idle)
+--fc-border-divider,color,Section divider,"rgba(255,255,255,0.08)",--figma-color-border,1px horizontal hairline separating inspector sections
+--fc-border-control,color,Control hover border,"rgba(255,255,255,0.16)",--figma-color-border-strong,Subtle 1px outline shown on control hover (never idle)
 --fc-border-focus,color,Focus / selected border,#0d99ff,--figma-color-border-selected,1px crisp ring on focused inputs and active Preset chips
 --fc-font-family,typography,UI font family,"Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",,Native Figma UI3 sans-serif stack
 --fc-font-size-section,typography,Section header size,11px,,Inspector section titles (Presets / Line / Endpoints / Appearance / Label)
@@ -35,5 +35,5 @@ token,category,role,value,figma_var,usage
 --fc-toggle-h,size,Toggle switch height,16px,,Compact inspector toggle track height
 --fc-toggle-knob,size,Toggle knob diameter,12px,,Toggle switch circular thumb
 --fc-panel-w,size,Panel width,288px,,Plugin panel fixed width (matching Figma right inspector proportion)
---fc-shadow-thumb,shadow,Active segment elevation,0 1px 2px rgba(0,0,0,0.28),,Subtle lift on active segmented thumb & toggle knob
---fc-motion-fast,motion,Micro-interaction duration,120ms cubic-bezier(0.2, 0, 0, 1),,Hover / toggle / selection transitions
+--fc-shadow-thumb,shadow,Active segment elevation,"0 1px 2px rgba(0,0,0,0.28)",,Subtle lift on active segmented thumb & toggle knob
+--fc-motion-fast,motion,Micro-interaction duration,"120ms cubic-bezier(0.2, 0, 0, 1)",,Hover / toggle / selection transitions

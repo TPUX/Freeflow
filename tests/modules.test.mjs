@@ -344,6 +344,12 @@ test('UI Build: compileTokensCsv emits valid CSS variables from ui/tokens.csv', 
   const css = compileTokensCsv(csv);
   assert.ok(css.startsWith(':root {'));
   assert.ok(css.includes('--fc-bg-panel: var(--figma-color-bg, #2c2c2c);'));
-  assert.ok(css.includes('--fc-ctrl-h: 24px;'));
-  assert.ok(css.includes('--fc-font-weight-section: 600;'));
+  assert.ok(css.includes('--fc-text-secondary: var(--figma-color-text-secondary, rgba(255,255,255,0.7));'));
+  assert.ok(css.includes('--fc-motion-fast: 120ms cubic-bezier(0.2, 0, 0, 1);'));
+  // Every declaration line must have balanced parentheses
+  for (const line of css.split('\n')) {
+    const opens = (line.match(/\(/g) || []).length;
+    const closes = (line.match(/\)/g) || []).length;
+    assert.equal(opens, closes, `unbalanced parens in: ${line}`);
+  }
 });

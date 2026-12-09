@@ -40,10 +40,16 @@ export function compileTokensCsv(csvText) {
   const decls = [];
   for (let i = 1; i < lines.length; i++) {
     const cols = parseCsvLine(lines[i]);
+    if (cols.length !== headers.length) {
+      throw new Error(`tokens.csv line ${i + 1}: expected ${headers.length} columns, got ${cols.length} (wrap values containing commas in quotes)`);
+    }
     const name = (cols[idxToken] || '').trim();
     const val = (cols[idxVal] || '').trim();
     const figmaVar = idxFigma !== -1 ? (cols[idxFigma] || '').trim() : '';
     if (!name || !val) continue;
+    if (figmaVar && !figmaVar.startsWith('--')) {
+      throw new Error(`tokens.csv line ${i + 1}: invalid figma_var "${figmaVar}"`);
+    }
     const cssVal = figmaVar ? `var(${figmaVar}, ${val})` : val;
     decls.push(`  ${name}: ${cssVal};`);
   }
@@ -71,10 +77,10 @@ export function buildUI() {
 
   const tpl = fs.readFileSync(path.join(uiDir, 'template.html'), 'utf8');
   const out = tpl
-    .replace('/*__TOKENS_CSS__*/', tokensCss)
-    .replace('/*__BASE_CSS__*/', baseCss)
-    .replace('/*__COMPONENTS_CSS__*/', componentsCss)
-    .replace('/*__APP_JS__*/', appJs);
+    .replace('/*__TOKENS_CSS__*/', () => tokensCss)
+    .replace('/*__BASE_CSS__*/', () => baseCss)
+    .replace('/*__COMPONENTS_CSS__*/', () => componentsCss)
+    .replace('/*__APP_JS__*/', () => appJs);
 
   const outPath = path.join(root, 'ui.html');
   fs.writeFileSync(outPath, out, 'utf8');
