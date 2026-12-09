@@ -444,8 +444,8 @@ body {
 }
 
 .swap-btn {
-  width: var(--fc-ctrl-h);
-  height: var(--fc-ctrl-h);
+  width: 22px;
+  height: 22px;
   flex: none;
   border: 0;
   border-radius: var(--fc-radius-control);
@@ -456,7 +456,7 @@ body {
   justify-content: center;
   cursor: pointer;
   padding: 0;
-  margin-right: -4px;
+  margin: -3px -4px -3px 0;
   transition: background var(--fc-motion-fast), color var(--fc-motion-fast);
 }
 .swap-btn:hover { background: var(--fc-bg-control); color: var(--fc-text-primary); }
@@ -681,6 +681,9 @@ body {
     <div class="section">
       <div class="sec-head">
         <span class="sec-title">Endpoints</span>
+        <button type="button" class="swap-btn" id="swapCaps" title="Swap start and end caps">
+          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5H3M5.5 2L3 4.5L5.5 7"/><path d="M3 9.5h8M8.5 7L11 9.5L8.5 12"/></svg>
+        </button>
       </div>
       <div class="row">
         <div class="field">
@@ -691,9 +694,6 @@ body {
           <span class="field-lbl">End cap</span>
           <div class="cap-select" id="endCap" data-dir="end"></div>
         </div>
-        <button type="button" class="swap-btn" id="swapCaps" title="Swap start and end caps">
-          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5H3M5.5 2L3 4.5L5.5 7"/><path d="M3 9.5h8M8.5 7L11 9.5L8.5 12"/></svg>
-        </button>
       </div>
       <div class="row">
         <div class="anchor-card">
