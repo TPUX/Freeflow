@@ -33,10 +33,14 @@
   document.addEventListener('focusin', bridgeSend);
   document.addEventListener('focusout', () => setTimeout(bridgeSend, 0));
 
+  let lastFitHeight = 0;
   function fit() {
     requestAnimationFrame(() => {
       const h = Math.ceil($('app').getBoundingClientRect().height);
-      send({ type: 'resize', width: 288, height: h });
+      if (h > 0 && h !== lastFitHeight) {
+        lastFitHeight = h;
+        send({ type: 'resize', width: 288, height: h });
+      }
     });
   }
 

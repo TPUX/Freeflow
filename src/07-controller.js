@@ -847,7 +847,7 @@ async function handleMessage(msg) {
       ffNotify('Freeflow: refreshed ' + n + ' connector' + (n === 1 ? '' : 's'));
       break;
     }
-    case 'resize': figma.ui.resize(msg.width || 288, Math.max(40, Math.min(800, msg.height | 0))); break;
+    case 'resize': figma.ui.resize(msg.width || 288, Math.max(40, Math.min(800, msg.height | 0))); return;
   }
   postState();
 }

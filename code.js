@@ -3862,7 +3862,7 @@ async function handleMessage(msg) {
       ffNotify('Freeflow: refreshed ' + n + ' connector' + (n === 1 ? '' : 's'));
       break;
     }
-    case 'resize': figma.ui.resize(msg.width || 288, Math.max(40, Math.min(800, msg.height | 0))); break;
+    case 'resize': figma.ui.resize(msg.width || 288, Math.max(40, Math.min(800, msg.height | 0))); return;
   }
   postState();
 }
@@ -3999,7 +3999,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '22';
+const ENGINE_VERSION = '23';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

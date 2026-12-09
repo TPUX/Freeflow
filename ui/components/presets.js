@@ -28,13 +28,33 @@ function createPresetsComponent(ctx) {
     if (e.key === 'Escape') { saveRow.classList.remove('is-open'); fit(); }
   });
 
+  let lastSig = '';
+
+  grid.addEventListener('click', e => {
+    const del = e.target.closest('.preset-del');
+    if (del && del.dataset.id) {
+      e.stopPropagation();
+      send({ type: 'delete-preset', id: del.dataset.id });
+      return;
+    }
+    const btn = e.target.closest('.preset-chip');
+    if (btn && btn.dataset.id) {
+      send({ type: 'apply-preset', id: btn.dataset.id });
+    }
+  });
+
   function render(settings, presets) {
     const activeId = matchActivePreset(settings, presets);
     customBadge.hidden = activeId !== null;
+    const list = presets || [];
+    const sig = (activeId || '') + '|' + list.map(p => `${p.id}:${p.name}:${p.color}:${p.dashed ? 1 : 0}:${p.builtIn ? 1 : 0}`).join(',');
+    if (sig === lastSig) return;
+    lastSig = sig;
     grid.innerHTML = '';
-    (presets || []).forEach(p => {
+    list.forEach(p => {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.id = p.id;
       btn.className = 'preset-chip' + (p.id === activeId ? ' is-active' : '');
       btn.setAttribute('aria-pressed', String(p.id === activeId));
       btn.title = `${p.name} · ${p.dashed ? 'Dashed' : 'Solid'} · ${p.width}px`;
@@ -53,13 +73,12 @@ function createPresetsComponent(ctx) {
       if (!p.builtIn) {
         const del = document.createElement('span');
         del.className = 'preset-del';
+        del.dataset.id = p.id;
         del.textContent = '×';
         del.title = 'Delete preset';
-        del.onclick = ev => { ev.stopPropagation(); send({ type: 'delete-preset', id: p.id }); };
         btn.appendChild(del);
       }
 
-      btn.onclick = () => send({ type: 'apply-preset', id: p.id });
       grid.appendChild(btn);
     });
     fit();
