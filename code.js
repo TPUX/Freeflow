@@ -2069,11 +2069,12 @@ function matchConnectorPreset(style, list) {
 }
 
 let tipOpenMenu = null; // 'preset' | 'color' | 'type' | null
+let tipSubNodes = [];   // secondary popover nodes only (for instant in-place menu toggle)
 
-async function removeTip() {
-  const nodes = tipNodes; tipNodes = []; tipIds = new Set(); tipLabel = null; tipConnector = null; tipAt = null; tipDiamond = null; tipLayout = null; tipSig = ''; tipOpenMenu = null;
+async function removeTip(doSweep) {
+  const nodes = tipNodes; tipNodes = []; tipSubNodes = []; tipIds = new Set(); tipLabel = null; tipConnector = null; tipAt = null; tipDiamond = null; tipLayout = null; tipSig = ''; tipOpenMenu = null;
   nodes.forEach(n => { try { if (alive(n)) n.remove(); } catch (e) { /* ignore */ } });
-  sweepTips();
+  if (doSweep) sweepTips();
 }
 
 // Remove any pills on the page that aren't the ones currently shown (left over from an
@@ -2095,7 +2096,7 @@ let lastSelIds = [];              // previous selection (diamond → click a lin
 async function showTip(c, keepMenu) {
   if (tipBusy) return;
   tipBusy = true;
-  try { await showTipInner(c, keepMenu); } finally { tipBusy = false; sweepTips(); }
+  try { await showTipInner(c, keepMenu); } finally { tipBusy = false; }
 }
 
 const UI_BRAND = { r: 0x0D / 255, g: 0x99 / 255, b: 1 };
@@ -2252,25 +2253,7 @@ function tbLayout(parent, items, breaks) {
   return { bg, xs, w, items };
 }
 
-async function showTipInner(c, keepMenu) {
-  const d = alive(c) ? readData(c) : null;
-  if (!d) return;
-  const sameConnector = alive(tipConnector) && tipConnector.id === c.id;
-  const menu = keepMenu === false ? null : (keepMenu === true || sameConnector ? tipOpenMenu : null);
-  const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
-  const hasLabel = alive(lab);
-  const st = Object.assign({}, DEFAULTS, d.style);
-  const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
-  const activePreset = matchConnectorPreset(st, presets);
-  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '');
-  if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
-  await removeTip();
-  tipOpenMenu = menu;
-  await ensureFontLoaded(LABEL_FONT);
-  const parent = hasLabel ? lab.parent : c.parent;
-  const bars = [];
-
-  // Optional secondary Popover bar rendered cleanly ABOVE the primary single-row Action Bar
+function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) {
   if (menu === 'preset') {
     const pItems = (presets || []).map(p => tbActionBtn(parent, {
       name: p.name,
@@ -2279,14 +2262,16 @@ async function showTipInner(c, keepMenu) {
       dashed: !!p.dashed,
       active: activePreset && activePreset.id === p.id
     }, { c: c.id, presetId: p.id }));
-    if (pItems.length) bars.push(tbLayout(parent, pItems, []));
-  } else if (menu === 'color') {
+    return pItems.length ? tbLayout(parent, pItems, []) : null;
+  }
+  if (menu === 'color') {
     const curHex = String(st.color || st.tone || '').toUpperCase();
     const cItems = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, curHex === hex, { c: c.id, color: hex }));
     cItems.push(tbLineSeg(parent, false, !st.dashed, { c: c.id, dashed: false }));
     cItems.push(tbLineSeg(parent, true, !!st.dashed, { c: c.id, dashed: true }));
-    bars.push(tbLayout(parent, cItems, [FLOW_COLORS.length]));
-  } else if (menu === 'type') {
+    return tbLayout(parent, cItems, [FLOW_COLORS.length]);
+  }
+  if (menu === 'type') {
     const tItems = [
       tbActionBtn(parent, { name: 'Label', label: LABEL_TYPE_NAMES.chip, active: current === 'chip' }, { c: c.id, style: 'chip' }),
       tbActionBtn(parent, { name: 'Condition', label: LABEL_TYPE_NAMES.block, active: current === 'block' }, { c: c.id, style: 'block' }),
@@ -2297,7 +2282,109 @@ async function showTipInner(c, keepMenu) {
       breaks.push(tItems.length);
       tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
     }
-    bars.push(tbLayout(parent, tItems, breaks));
+    return tbLayout(parent, tItems, breaks);
+  }
+  return null;
+}
+
+// Fast-path menu toggle: updates primary button fill IN PLACE and only creates/removes the secondary popover
+// (zero full-page sweepTips, zero primary bar rebuild, zero redundant getNodeByIdAsync).
+async function toggleTipMenuFast(c, nextMenu) {
+  if (tipBusy) return;
+  tipBusy = true;
+  try {
+    const primary = tipLayout && tipLayout.primary;
+    const canFast = alive(c) && alive(tipConnector) && tipConnector.id === c.id && primary && alive(primary.bg) && primary.items.every(alive);
+    if (!canFast) {
+      tipOpenMenu = nextMenu;
+      await showTipInner(c, true);
+      return;
+    }
+    // 1. Remove old secondary popover only
+    tipSubNodes.forEach(n => { tipIds.delete(n.id); try { if (alive(n)) n.remove(); } catch (e) { /* ignore */ } });
+    tipSubNodes = [];
+    tipOpenMenu = nextMenu;
+
+    // 2. Restyle primary action buttons in place (0 node rebuilds)
+    primary.items.forEach(g => {
+      const td = tipData(g);
+      const inner = g.children[0];
+      if (!inner || !td.toggleMenu) return;
+      const isOpen = td.toggleMenu === nextMenu;
+      inner.fills = isOpen ? [{ type: 'SOLID', color: TB_ACTIVE }] : [];
+    });
+
+    // 3. Build only the new secondary popover directly above primary.bg
+    const bars = [];
+    if (nextMenu) {
+      await ensureFontLoaded(LABEL_FONT);
+      const d = readData(c);
+      if (d) {
+        const hasLabel = alive(tipLabel);
+        const st = Object.assign({}, DEFAULTS, d.style);
+        const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
+        const activePreset = matchConnectorPreset(st, presets);
+        const parent = primary.bg.parent;
+        const sub = buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, nextMenu);
+        if (sub) {
+          bars.push(sub);
+          tipSubNodes = [sub.bg].concat(sub.items);
+          const cx = primary.bg.x + primary.bg.width / 2;
+          const bx = Math.round(cx - sub.w / 2);
+          const by = Math.round(primary.bg.y - sub.bg.height - 6);
+          sub.bg.x = bx;
+          sub.bg.y = by;
+          sub.items.forEach((g, i) => {
+            g.x = bx + sub.xs[i];
+            g.y = Math.round(by + (sub.bg.height - g.height) / 2);
+          });
+        }
+      }
+    }
+    bars.push(primary);
+    tipLayout = { pills: [], bars, primary };
+    tipNodes = tipSubNodes.concat([primary.bg], primary.items);
+    tipIds = new Set(tipNodes.map(g => g.id));
+    const d0 = readData(c);
+    if (d0) {
+      const st0 = Object.assign({}, DEFAULTS, d0.style);
+      const hasLab = alive(tipLabel);
+      const cur0 = hasLab ? (st0.labelStyle === 'block' ? 'block' : 'chip') : '';
+      const ap0 = matchConnectorPreset(st0, presets);
+      tipSig = 'bar|' + c.id + '|' + cur0 + '|' + (st0.color || '') + '|' + !!st0.dashed + '|' + (ap0 ? ap0.id : '') + '|' + (nextMenu || '');
+    }
+  } finally {
+    tipBusy = false;
+  }
+}
+
+async function showTipInner(c, keepMenu) {
+  const d = alive(c) ? readData(c) : null;
+  if (!d) return;
+  const sameConnector = alive(tipConnector) && tipConnector.id === c.id;
+  const menu = keepMenu === false ? null : (keepMenu === true || sameConnector ? tipOpenMenu : null);
+  const lab = (d.labelId && alive(tipLabel) && tipLabel.id === d.labelId)
+    ? tipLabel
+    : (d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null);
+  const hasLabel = alive(lab);
+  const st = Object.assign({}, DEFAULTS, d.style);
+  const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
+  const activePreset = matchConnectorPreset(st, presets);
+  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '');
+  if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
+  await removeTip(false);
+  tipOpenMenu = menu;
+  await ensureFontLoaded(LABEL_FONT);
+  const parent = hasLabel ? lab.parent : c.parent;
+  const bars = [];
+
+  // Optional secondary Popover bar rendered cleanly ABOVE the primary single-row Action Bar
+  const sub = menu ? buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) : null;
+  if (sub) {
+    bars.push(sub);
+    tipSubNodes = [sub.bg].concat(sub.items);
+  } else {
+    tipSubNodes = [];
   }
 
   // Primary single-row Action Bar: [ Preset ▾ ] | [ ● ▾ ] | [ + Label / Label ▾ ]
@@ -2330,12 +2417,13 @@ async function showTipInner(c, keepMenu) {
           label: '+ Label'
         }, { c: c.id, style: 'chip' })
   ];
-  bars.push(tbLayout(parent, primaryItems, [1, 2]));
+  const primary = tbLayout(parent, primaryItems, [1, 2]);
+  bars.push(primary);
 
   tipNodes = [];
   bars.forEach(b => { tipNodes.push(b.bg); tipNodes.push(...b.items); });
   tipIds = new Set(tipNodes.map(g => g.id));
-  tipLayout = { pills: [], bars }; tipSig = sig;
+  tipLayout = { pills: [], bars, primary }; tipSig = sig;
   tipConnector = c; tipDiamond = null;
   tipLabel = hasLabel ? lab : null;
   positionTip();
@@ -3456,10 +3544,12 @@ async function onSelectionChange(snapshot) {
     }
     if (choice && choice.toggleMenu) {
       cancelTipRemoval();
-      const conn = await figma.getNodeByIdAsync(choice.c);
+      const conn = (alive(tipConnector) && tipConnector.id === choice.c)
+        ? tipConnector
+        : await figma.getNodeByIdAsync(choice.c);
       if (alive(conn)) {
-        tipOpenMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
-        await showTip(conn, true);
+        const nextMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
+        await toggleTipMenuFast(conn, nextMenu);
         figma.currentPage.selection = [conn];
       }
       lastSelIds = figma.currentPage.selection.map(n => n.id);
@@ -3901,7 +3991,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '20';
+const ENGINE_VERSION = '21';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

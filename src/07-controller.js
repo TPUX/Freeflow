@@ -529,10 +529,12 @@ async function onSelectionChange(snapshot) {
     }
     if (choice && choice.toggleMenu) {
       cancelTipRemoval();
-      const conn = await figma.getNodeByIdAsync(choice.c);
+      const conn = (alive(tipConnector) && tipConnector.id === choice.c)
+        ? tipConnector
+        : await figma.getNodeByIdAsync(choice.c);
       if (alive(conn)) {
-        tipOpenMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
-        await showTip(conn, true);
+        const nextMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
+        await toggleTipMenuFast(conn, nextMenu);
         figma.currentPage.selection = [conn];
       }
       lastSelIds = figma.currentPage.selection.map(n => n.id);
