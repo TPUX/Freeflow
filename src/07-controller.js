@@ -92,6 +92,10 @@ function removeConnector(v, d) {
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
+  if (d && d.leaderId) {
+    leaderIds.delete(d.leaderId);
+    figma.getNodeByIdAsync(d.leaderId).then(ld => { if (alive(ld)) ld.remove(); });
+  }
   if (d) {
     for (const k of ['startOverlayId', 'endOverlayId']) {
       if (d[k]) {
@@ -348,7 +352,7 @@ function scanPage() {
   cons.forEach(n => {
     const d = readData(n);
     if (d && d.pts) linePts.set(n.id, d.pts);
-    if (d) connChildren.set(n.id, { labelId: d.labelId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+    if (d) connChildren.set(n.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   });
   overlayToConn.clear();
   try {
@@ -356,6 +360,7 @@ function scanPage() {
     overlayIds = new Set(ovs.map(n => n.id));
     ovs.forEach(n => { const owner = gpd(n, OVERLAY_KEY); if (owner) overlayToConn.set(n.id, owner); });
   } catch (e) { overlayIds = new Set(); }
+  try { leaderIds = new Set(tagged(page, LEADER_KEY).map(n => n.id)); } catch (e) { leaderIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
   try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
   labelIds = new Set(labs.map(n => n.id));
@@ -575,7 +580,14 @@ function onNodeChange(e) {
         if (p && (labelIds.has(p.id) || diamondBlockIds.has(p.id)) && !seen.has(p.id)) {
           seen.add(p.id);
           anchorLabelGrowth(p);
-          if (diamondBlockIds.has(p.id)) rememberBlockText(p);
+          if (diamondBlockIds.has(p.id)) {
+            rememberBlockText(p);
+            if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(pr => GEOM_PROPS.has(pr))) {
+              syncDiamondLeaderForBlock(p).catch(() => {});
+            }
+          } else if (labelIds.has(p.id) && gpd(p, 'style') === 'block' && c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(pr => GEOM_PROPS.has(pr))) {
+            syncBlockLeaderLive(p).catch(() => {});
+          }
         }
       }
     } catch (err) { /* ignore */ }
@@ -586,7 +598,7 @@ function onNodeChange(e) {
   let hit = false;
   const now = Date.now();
   for (const c of e.nodeChanges) {
-    if (labelIds.has(c.id) || tipIds.has(c.id)) continue;
+    if (labelIds.has(c.id) || tipIds.has(c.id) || leaderIds.has(c.id)) continue;
     // Detect designer manual edits / deletes on connector vectors
     if (connectorIds.has(c.id)) {
       if (now - (lastSelfDraw.get(c.id) || 0) < 250) continue;
@@ -597,6 +609,7 @@ function onNodeChange(e) {
         linePts.delete(c.id);
         if (ch) {
           if (ch.labelId) figma.getNodeByIdAsync(ch.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(ch.labelId); }).catch(() => {});
+          if (ch.leaderId) { leaderIds.delete(ch.leaderId); figma.getNodeByIdAsync(ch.leaderId).then(ld => { if (alive(ld)) ld.remove(); }).catch(() => {}); }
           for (const oid of [ch.startOverlayId, ch.endOverlayId]) {
             if (!oid) continue;
             lastSelfDraw.set(oid, now);

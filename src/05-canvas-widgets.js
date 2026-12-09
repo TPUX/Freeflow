@@ -204,6 +204,54 @@ function tbLayout(parent, items, breaks) {
   return { bg, xs, w, items };
 }
 
+// Vertical dropdown menu matching Figma's native Popover menu (used for Add/Type selector).
+function tbVerticalMenu(parent, items, breaks) {
+  const PAD = 4, GAP = 2, DIV = 9;
+  let innerW = 108;
+  items.forEach(g => { if (g.width > innerW) innerW = Math.ceil(g.width); });
+  items.forEach(g => {
+    const f = g.children && g.children[0];
+    if (f && f.type === 'FRAME') {
+      f.primaryAxisSizingMode = 'FIXED';
+      f.primaryAxisAlignItems = 'MIN';
+      f.resize(innerW, f.height);
+    }
+  });
+  let y = PAD;
+  const ys = items.map((g, i) => {
+    if (breaks.indexOf(i) !== -1) y += DIV;
+    const iy = y;
+    y += g.height + GAP;
+    return iy;
+  });
+  const totalH = y - GAP + PAD;
+  const totalW = innerW + PAD * 2;
+  const xs = items.map(() => PAD);
+  const boxF = figma.createFrame();
+  boxF.name = 'Menu';
+  boxF.resize(totalW, totalH);
+  boxF.cornerRadius = 8;
+  boxF.fills = [{ type: 'SOLID', color: TB_BG }];
+  boxF.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  boxF.strokeWeight = 1;
+  boxF.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.36 }, offset: { x: 0, y: 4 }, radius: 14, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  breaks.forEach(i => {
+    const ln = figma.createRectangle();
+    ln.resize(innerW, 1);
+    ln.x = PAD;
+    ln.y = ys[i] - Math.floor(DIV / 2);
+    ln.fills = [{ type: 'SOLID', color: TB_DIV }];
+    boxF.appendChild(ln);
+  });
+  parent.appendChild(boxF);
+  const bg = figma.group([boxF], parent);
+  bg.name = 'Freeflow · Menu';
+  spd(bg, TIP_KEY, JSON.stringify({ row: 'bar' }));
+  const idx = Math.min(...items.map(g => parent.children.indexOf(g)));
+  parent.insertChild(idx, bg);
+  return { bg, xs, ys, w: totalW, h: totalH, items, vertical: true, alignRight: true };
+}
+
 function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) {
   if (menu === 'preset') {
     const pItems = (presets || []).map(p => tbActionBtn(parent, {
@@ -233,7 +281,7 @@ function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, m
       breaks.push(tItems.length);
       tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
     }
-    return tbLayout(parent, tItems, breaks);
+    return tbVerticalMenu(parent, tItems, breaks);
   }
   return null;
 }
@@ -281,13 +329,15 @@ async function toggleTipMenuFast(c, nextMenu) {
           bars.push(sub);
           tipSubNodes = [sub.bg].concat(sub.items);
           const cx = primary.bg.x + primary.bg.width / 2;
-          const bx = Math.round(cx - sub.w / 2);
+          const bx = sub.alignRight
+            ? Math.round(primary.bg.x + primary.bg.width - sub.w)
+            : Math.round(cx - sub.w / 2);
           const by = Math.round(primary.bg.y - sub.bg.height - 6);
           sub.bg.x = bx;
           sub.bg.y = by;
           sub.items.forEach((g, i) => {
             g.x = bx + sub.xs[i];
-            g.y = Math.round(by + (sub.bg.height - g.height) / 2);
+            g.y = sub.vertical ? Math.round(by + sub.ys[i]) : Math.round(by + (sub.bg.height - g.height) / 2);
           });
         }
       }
@@ -356,17 +406,28 @@ async function showTipInner(c, keepMenu) {
       padR: 7,
       open: menu === 'color'
     }, { c: c.id, toggleMenu: 'color' }),
-    hasLabel
-      ? tbActionBtn(parent, {
+    ...(hasLabel
+      ? [tbActionBtn(parent, {
           name: 'Type',
           label: LABEL_TYPE_NAMES[current] || 'Label',
           caret: true,
           open: menu === 'type'
-        }, { c: c.id, toggleMenu: 'type' })
-      : tbActionBtn(parent, {
-          name: 'Add Label',
-          label: '+ Label'
-        }, { c: c.id, style: 'chip' })
+        }, { c: c.id, toggleMenu: 'type' })]
+      : [
+          tbActionBtn(parent, {
+            name: 'Add',
+            label: '+ Add',
+            padL: 8,
+            padR: 6
+          }, { c: c.id, style: 'chip' }),
+          tbActionBtn(parent, {
+            name: 'Add menu',
+            caret: true,
+            padL: 5,
+            padR: 5,
+            open: menu === 'type'
+          }, { c: c.id, toggleMenu: 'type' })
+        ])
   ];
   const primary = tbLayout(parent, primaryItems, [1, 2]);
   bars.push(primary);
@@ -443,10 +504,17 @@ function positionTip() {
   } else return;
   tipNodes.forEach(g => { if (g.parent !== parent) parent.appendChild(g); });
   let y = Math.round(top);
+  const primaryBar = tipLayout.primary;
+  const primaryRight = primaryBar ? Math.round(cx + primaryBar.w / 2) : null;
   bars.forEach(b => {
-    const bx = Math.round(cx - b.w / 2);
+    const bx = (b.alignRight && primaryRight != null)
+      ? Math.round(primaryRight - b.w)
+      : Math.round(cx - b.w / 2);
     b.bg.x = bx; b.bg.y = y;
-    b.items.forEach((g, i) => { g.x = bx + b.xs[i]; g.y = Math.round(y + (b.bg.height - g.height) / 2); });
+    b.items.forEach((g, i) => {
+      g.x = bx + b.xs[i];
+      g.y = b.vertical ? Math.round(y + b.ys[i]) : Math.round(y + (b.bg.height - g.height) / 2);
+    });
     y += Math.round(b.bg.height + GAP);
   });
 }
@@ -730,6 +798,32 @@ async function placeDiamondBlock(dia, mode) {
   spd(blk, 'h', String(blk.height));   // placed for this height; later growth goes up
   info.blockPos = mode; info.placed = true;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));
+  await syncDiamondLeader(dia, blk, info);
+}
+
+// Keep a subtle callout leader between a Branch diamond and its card when dragged > 20px away.
+async function syncDiamondLeader(dia, blk, info) {
+  if (!alive(dia)) return;
+  if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
+  if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  const db = box(dia);
+  const anchor = db ? { x: db.x + db.w / 2, y: db.y + db.h / 2 } : null;
+  const nextId = alive(blk)
+    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
+    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
+  if (nextId !== (info.leaderId || null)) {
+    if (nextId) info.leaderId = nextId; else delete info.leaderId;
+    spd(dia, DIAMOND_KEY, JSON.stringify(info));
+    lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+  }
+}
+
+async function syncDiamondLeaderForBlock(blk) {
+  if (!alive(blk)) return;
+  const diaId = gpd(blk, BLOCK_FOR_KEY);
+  if (!diaId) return;
+  const dia = await figma.getNodeByIdAsync(diaId);
+  if (alive(dia)) await syncDiamondLeader(dia, blk, null);
 }
 
 // Diamond moved → its block statement moves with it. Diamond deleted → block goes too.
@@ -747,8 +841,11 @@ async function followDiamonds(ids) {
         const cd = alive(cn) ? readData(cn) : null;
         if (cd && (cd.from === id || cd.to === id)) removeConnector(cn, cd);
       }
-      const blkGone = await figma.getNodeByIdAsync((() => { try { return JSON.parse(lastDiamondInfo[id] || '{}').block || ''; } catch (e) { return ''; } })());
+      const lastObj = (() => { try { return JSON.parse(lastDiamondInfo[id] || '{}'); } catch (e) { return {}; } })();
+      const blkGone = lastObj.block ? await figma.getNodeByIdAsync(lastObj.block) : null;
       if (alive(blkGone)) blkGone.remove();
+      const ldGone = lastObj.leaderId ? await figma.getNodeByIdAsync(lastObj.leaderId) : null;
+      if (alive(ldGone)) { leaderIds.delete(ldGone.id); ldGone.remove(); }
       delete lastDiamondInfo[id];
       continue;
     }
@@ -761,6 +858,7 @@ async function followDiamonds(ids) {
     }
     if (dx || dy) { info.x = dia.x; info.y = dia.y; spd(dia, DIAMOND_KEY, JSON.stringify(info)); }
     await assignDiamondSides(dia);
+    await syncDiamondLeader(dia, blk, info);
   }
 }
 
@@ -773,6 +871,7 @@ async function setDiamondTone(dia, tone) {
   dia.strokes = [{ type: 'SOLID', color: tc.stroke }];
   const blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
   if (alive(blk)) applyTone(blk, tone);
+  await syncDiamondLeader(dia, blk, info);
 }
 
 // Make line `c` start from diamond `dia`.

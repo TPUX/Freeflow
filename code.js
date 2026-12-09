@@ -9,6 +9,7 @@ function freeflowEngine(FREEFLOW_API) {
 const KEY = 'freeflow';            // pluginData on connector vectors (JSON)
 const LABEL_KEY = 'freeflowLabel'; // pluginData on label frames (connector id)
 const OVERLAY_KEY = 'freeflowOverlay'; // pluginData on front-layer inner end segments (connector id)
+const LEADER_KEY = 'freeflowLeader';   // pluginData on detached Condition/Branch callout leader lines (owner id)
 const LABEL_FONT = { family: 'Inter', style: 'Medium' };
 const LABEL_BOLD = { family: 'Inter', style: 'Semi Bold' };
 const TIP_KEY = 'freeflowTip';      // pluginData on the canvas tooltip (label style picker)
@@ -100,7 +101,7 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 28;   // 28: unified compact canvas annotation tokens (Label 12px, Condition 14px/200px #1F2124, Branch 24px)
+const RENDER_VERSION = 29;   // 29: split-button + Add vertical menu & automatic callout leader for detached Condition/Branch cards
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -163,6 +164,7 @@ let autoConnect = true;         // Shift-click connecting on/off (remembered bet
 let connectorIds = new Set();
 let labelIds = new Set();
 let overlayIds = new Set();
+let leaderIds = new Set();
 let overlayToConn = new Map();    // overlayId → connectorId (survives overlay deletion for self-heal)
 let connChildren = new Map();     // connectorId → { labelId, startOverlayId, endOverlayId }
 let diamondBlockIds = new Set();
@@ -353,6 +355,12 @@ function isOverlay(n) {
   if (indexBuilt) return false;
   try { return gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; }
 }
+function isLeader(n) {
+  if (!alive(n)) return false;
+  if (leaderIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, LEADER_KEY) !== ''; } catch (e) { return false; }
+}
 function isTip(n) {
   if (!alive(n)) return false;
   if (tipIds.has(n.id)) return true;
@@ -374,9 +382,9 @@ function isDiamondBlock(n) {
 // Diamonds are normal connectable objects; their block statements are not.
 function isOurs(n) {
   if (!alive(n)) return false;
-  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
+  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || leaderIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
   if (indexBuilt) return isLabelPart(n);
-  return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
+  return isConnector(n) || isLabel(n) || isOverlay(n) || isLeader(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
 }
 function isLabelPart(n) {
   let p = n && n.parent;
@@ -1559,6 +1567,53 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   };
 }
 
+// Pure helper: closest point on a polyline `pts` to point `P`.
+function nearestPointOnPolyline(pts, P) {
+  if (!Array.isArray(pts) || pts.length < 2 || !P) return null;
+  let best = { x: pts[0].x, y: pts[0].y, dist: Infinity };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / l2)) : 0;
+    const qx = a.x + dx * u, qy = a.y + dy * u;
+    const d = Math.hypot(P.x - qx, P.y - qy);
+    if (d < best.dist) best = { x: qx, y: qy, dist: d };
+  }
+  return best;
+}
+
+// Pure helper: compute a subtle Callout Leader segment from a detached Condition/Branch card to its
+// anchor point on the connector/diamond. Returns null when the card is within Gestalt proximity (<= threshold).
+function computeCalloutLeader(cardBox, anchorPt, threshold) {
+  if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
+  const th = threshold != null ? threshold : 20;
+  const clampedX = Math.max(cardBox.x, Math.min(cardBox.x + cardBox.w, anchorPt.x));
+  const clampedY = Math.max(cardBox.y, Math.min(cardBox.y + cardBox.h, anchorPt.y));
+  const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);
+  if (dist <= th) return null;
+
+  // Exit cleanly from a flat edge inset 12px from the card's rounded corners
+  const insetX = Math.min(12, cardBox.w / 3);
+  const insetY = Math.min(12, cardBox.h / 3);
+  const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
+  const dx = anchorPt.x - cx, dy = anchorPt.y - cy;
+  const outsideX = anchorPt.x < cardBox.x || anchorPt.x > cardBox.x + cardBox.w;
+  const outsideY = anchorPt.y < cardBox.y || anchorPt.y > cardBox.y + cardBox.h;
+  let fx, fy;
+  if (outsideY && (!outsideX || Math.abs(dy) / cardBox.h >= Math.abs(dx) / cardBox.w)) {
+    fy = dy < 0 ? cardBox.y : cardBox.y + cardBox.h;
+    fx = Math.max(cardBox.x + insetX, Math.min(cardBox.x + cardBox.w - insetX, anchorPt.x));
+  } else {
+    fx = dx < 0 ? cardBox.x : cardBox.x + cardBox.w;
+    fy = Math.max(cardBox.y + insetY, Math.min(cardBox.y + cardBox.h - insetY, anchorPt.y));
+  }
+  return {
+    from: { x: Math.round(fx * 10) / 10, y: Math.round(fy * 10) / 10 },
+    to: { x: Math.round(anchorPt.x * 10) / 10, y: Math.round(anchorPt.y * 10) / 10 },
+    dist: Math.round(dist * 10) / 10
+  };
+}
+
 // === MODULE: src/04-renderer.js ===
 // ---------- placement ----------
 function ancestors(n) {
@@ -1844,7 +1899,7 @@ async function draw(v) {
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   d.mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
-  connChildren.set(v.id, { labelId: d.labelId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+  connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -1943,6 +1998,77 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   setDash(ov, s.dashed ? DASH.slice() : []);
 }
 
+// Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):
+// 1px 50%-opacity dashed straight line + 5px solid circle anchor dot on the line/diamond.
+async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId) {
+  let ld = existingLeaderId ? await figma.getNodeByIdAsync(existingLeaderId) : null;
+  if (!alive(ld)) ld = null;
+  const cardBox = alive(cardNode) ? box(cardNode) : null;
+  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, 20) : null;
+  if (!geom) {
+    if (ld) { leaderIds.delete(ld.id); ld.remove(); }
+    return null;
+  }
+  if (!ld) {
+    ld = figma.createVector();
+    ld.name = 'Leader';
+    parent.appendChild(ld);
+    spd(ld, LEADER_KEY, ownerId);
+    leaderIds.add(ld.id);
+  } else {
+    leaderIds.add(ld.id);
+    if (ld.parent !== parent) parent.appendChild(ld);
+  }
+  // Keep leader tucked cleanly right underneath the card
+  if (alive(cardNode) && cardNode.parent === parent) {
+    const cIdx = parent.children.indexOf(cardNode);
+    const lIdx = parent.children.indexOf(ld);
+    if (cIdx >= 0 && lIdx > cIdx) {
+      try { parent.insertChild(cIdx, ld); } catch (e) { /* ignore */ }
+    }
+  }
+  const minX = Math.min(geom.from.x, geom.to.x), minY = Math.min(geom.from.y, geom.to.y);
+  const off = parentOffset(parent);
+  setNum(ld, 'x', minX - off.x);
+  setNum(ld, 'y', minY - off.y);
+  const verts = [
+    { x: geom.from.x - minX, y: geom.from.y - minY, strokeCap: 'NONE', strokeJoin: 'ROUND', cornerRadius: 0 },
+    { x: geom.to.x - minX, y: geom.to.y - minY, strokeCap: 'CIRCLE_FILLED', strokeJoin: 'ROUND', cornerRadius: 0 }
+  ];
+  try {
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  } catch (e) {
+    verts[1].strokeCap = 'ROUND';
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  }
+  if (ld.fills.length) ld.fills = [];
+  const rgb = hexToRgb(toneHex || IF_TAG);
+  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.5 }]);
+  setNum(ld, 'strokeWeight', 1);
+  setDash(ld, [3, 3]);
+  return ld.id;
+}
+
+async function syncBlockLeaderLive(lab) {
+  if (!alive(lab) || gpd(lab, 'style') !== 'block') return;
+  const cid = gpd(lab, LABEL_KEY);
+  if (!cid) return;
+  const v = await figma.getNodeByIdAsync(cid);
+  const d = alive(v) ? readData(v) : null;
+  if (!d || !Array.isArray(d.pts) || d.pts.length < 2) return;
+  const cb = box(lab);
+  if (!cb) return;
+  const near = nearestPointOnPolyline(d.pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 });
+  const tone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
+  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, near, tone, d.leaderId);
+  if (nextId !== (d.leaderId || null)) {
+    if (nextId) d.leaderId = nextId; else delete d.leaderId;
+    writeData(v, d);
+    const ch = connChildren.get(v.id);
+    if (ch) ch.leaderId = nextId;
+  }
+}
+
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
 async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
@@ -2001,6 +2127,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const text = String(d.label || '').trim();
   if (!text) {
     if (lab) { labelIds.delete(lab.id); lab.remove(); }
+    if (d.leaderId) { const ld = await figma.getNodeByIdAsync(d.leaderId); if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); } delete d.leaderId; }
     delete d.labelId; delete d.labelSynced; delete d.labelColor;
     writeData(v, d);
     return;
@@ -2069,7 +2196,18 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   // when first created or switched to Block; after that, moving the block or its
   // objects never snaps it back.
   const realign = !!d.realign; delete d.realign;   // alignment picked in the toolbar → move the block once
-  if (want === 'block' && !created && !realign) { anchorLabelGrowth(lab); d.labelLast = centerOf(lab); writeData(v, d); return; }
+  if (want === 'block' && !created && !realign) {
+    anchorLabelGrowth(lab);
+    d.labelLast = centerOf(lab);
+    if (pts) {
+      const cb = box(lab);
+      const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
+      const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+      if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
+    }
+    writeData(v, d);
+    return;
+  }
 
   const bw = lab.width, bh = lab.height;
   const off = parentOffset(parent);
@@ -2120,6 +2258,16 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
   { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
   d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
+  if (want === 'block' && pts) {
+    const cb = box(lab);
+    const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
+    const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+    if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
+  } else if (d.leaderId) {
+    const ld = await figma.getNodeByIdAsync(d.leaderId);
+    if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); }
+    delete d.leaderId;
+  }
   if ((tipLabel && tipLabel.id === lab.id) || (tipConnector && tipConnector.id === v.id)) positionTip();
   writeData(v, d);
 }
@@ -2513,6 +2661,54 @@ function tbLayout(parent, items, breaks) {
   return { bg, xs, w, items };
 }
 
+// Vertical dropdown menu matching Figma's native Popover menu (used for Add/Type selector).
+function tbVerticalMenu(parent, items, breaks) {
+  const PAD = 4, GAP = 2, DIV = 9;
+  let innerW = 108;
+  items.forEach(g => { if (g.width > innerW) innerW = Math.ceil(g.width); });
+  items.forEach(g => {
+    const f = g.children && g.children[0];
+    if (f && f.type === 'FRAME') {
+      f.primaryAxisSizingMode = 'FIXED';
+      f.primaryAxisAlignItems = 'MIN';
+      f.resize(innerW, f.height);
+    }
+  });
+  let y = PAD;
+  const ys = items.map((g, i) => {
+    if (breaks.indexOf(i) !== -1) y += DIV;
+    const iy = y;
+    y += g.height + GAP;
+    return iy;
+  });
+  const totalH = y - GAP + PAD;
+  const totalW = innerW + PAD * 2;
+  const xs = items.map(() => PAD);
+  const boxF = figma.createFrame();
+  boxF.name = 'Menu';
+  boxF.resize(totalW, totalH);
+  boxF.cornerRadius = 8;
+  boxF.fills = [{ type: 'SOLID', color: TB_BG }];
+  boxF.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  boxF.strokeWeight = 1;
+  boxF.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.36 }, offset: { x: 0, y: 4 }, radius: 14, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  breaks.forEach(i => {
+    const ln = figma.createRectangle();
+    ln.resize(innerW, 1);
+    ln.x = PAD;
+    ln.y = ys[i] - Math.floor(DIV / 2);
+    ln.fills = [{ type: 'SOLID', color: TB_DIV }];
+    boxF.appendChild(ln);
+  });
+  parent.appendChild(boxF);
+  const bg = figma.group([boxF], parent);
+  bg.name = 'Freeflow · Menu';
+  spd(bg, TIP_KEY, JSON.stringify({ row: 'bar' }));
+  const idx = Math.min(...items.map(g => parent.children.indexOf(g)));
+  parent.insertChild(idx, bg);
+  return { bg, xs, ys, w: totalW, h: totalH, items, vertical: true, alignRight: true };
+}
+
 function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, menu) {
   if (menu === 'preset') {
     const pItems = (presets || []).map(p => tbActionBtn(parent, {
@@ -2542,7 +2738,7 @@ function buildSecondaryPopover(parent, c, st, current, hasLabel, activePreset, m
       breaks.push(tItems.length);
       tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
     }
-    return tbLayout(parent, tItems, breaks);
+    return tbVerticalMenu(parent, tItems, breaks);
   }
   return null;
 }
@@ -2590,13 +2786,15 @@ async function toggleTipMenuFast(c, nextMenu) {
           bars.push(sub);
           tipSubNodes = [sub.bg].concat(sub.items);
           const cx = primary.bg.x + primary.bg.width / 2;
-          const bx = Math.round(cx - sub.w / 2);
+          const bx = sub.alignRight
+            ? Math.round(primary.bg.x + primary.bg.width - sub.w)
+            : Math.round(cx - sub.w / 2);
           const by = Math.round(primary.bg.y - sub.bg.height - 6);
           sub.bg.x = bx;
           sub.bg.y = by;
           sub.items.forEach((g, i) => {
             g.x = bx + sub.xs[i];
-            g.y = Math.round(by + (sub.bg.height - g.height) / 2);
+            g.y = sub.vertical ? Math.round(by + sub.ys[i]) : Math.round(by + (sub.bg.height - g.height) / 2);
           });
         }
       }
@@ -2665,17 +2863,28 @@ async function showTipInner(c, keepMenu) {
       padR: 7,
       open: menu === 'color'
     }, { c: c.id, toggleMenu: 'color' }),
-    hasLabel
-      ? tbActionBtn(parent, {
+    ...(hasLabel
+      ? [tbActionBtn(parent, {
           name: 'Type',
           label: LABEL_TYPE_NAMES[current] || 'Label',
           caret: true,
           open: menu === 'type'
-        }, { c: c.id, toggleMenu: 'type' })
-      : tbActionBtn(parent, {
-          name: 'Add Label',
-          label: '+ Label'
-        }, { c: c.id, style: 'chip' })
+        }, { c: c.id, toggleMenu: 'type' })]
+      : [
+          tbActionBtn(parent, {
+            name: 'Add',
+            label: '+ Add',
+            padL: 8,
+            padR: 6
+          }, { c: c.id, style: 'chip' }),
+          tbActionBtn(parent, {
+            name: 'Add menu',
+            caret: true,
+            padL: 5,
+            padR: 5,
+            open: menu === 'type'
+          }, { c: c.id, toggleMenu: 'type' })
+        ])
   ];
   const primary = tbLayout(parent, primaryItems, [1, 2]);
   bars.push(primary);
@@ -2752,10 +2961,17 @@ function positionTip() {
   } else return;
   tipNodes.forEach(g => { if (g.parent !== parent) parent.appendChild(g); });
   let y = Math.round(top);
+  const primaryBar = tipLayout.primary;
+  const primaryRight = primaryBar ? Math.round(cx + primaryBar.w / 2) : null;
   bars.forEach(b => {
-    const bx = Math.round(cx - b.w / 2);
+    const bx = (b.alignRight && primaryRight != null)
+      ? Math.round(primaryRight - b.w)
+      : Math.round(cx - b.w / 2);
     b.bg.x = bx; b.bg.y = y;
-    b.items.forEach((g, i) => { g.x = bx + b.xs[i]; g.y = Math.round(y + (b.bg.height - g.height) / 2); });
+    b.items.forEach((g, i) => {
+      g.x = bx + b.xs[i];
+      g.y = b.vertical ? Math.round(y + b.ys[i]) : Math.round(y + (b.bg.height - g.height) / 2);
+    });
     y += Math.round(b.bg.height + GAP);
   });
 }
@@ -3039,6 +3255,32 @@ async function placeDiamondBlock(dia, mode) {
   spd(blk, 'h', String(blk.height));   // placed for this height; later growth goes up
   info.blockPos = mode; info.placed = true;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));
+  await syncDiamondLeader(dia, blk, info);
+}
+
+// Keep a subtle callout leader between a Branch diamond and its card when dragged > 20px away.
+async function syncDiamondLeader(dia, blk, info) {
+  if (!alive(dia)) return;
+  if (!info) { try { info = JSON.parse(gpd(dia, DIAMOND_KEY)); } catch (e) { return; } }
+  if (!alive(blk)) blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
+  const db = box(dia);
+  const anchor = db ? { x: db.x + db.w / 2, y: db.y + db.h / 2 } : null;
+  const nextId = alive(blk)
+    ? await syncCalloutLeader(dia.id, dia.parent, blk, anchor, info.tone || IF_TAG, info.leaderId)
+    : await syncCalloutLeader(dia.id, dia.parent, null, null, info.tone || IF_TAG, info.leaderId);
+  if (nextId !== (info.leaderId || null)) {
+    if (nextId) info.leaderId = nextId; else delete info.leaderId;
+    spd(dia, DIAMOND_KEY, JSON.stringify(info));
+    lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
+  }
+}
+
+async function syncDiamondLeaderForBlock(blk) {
+  if (!alive(blk)) return;
+  const diaId = gpd(blk, BLOCK_FOR_KEY);
+  if (!diaId) return;
+  const dia = await figma.getNodeByIdAsync(diaId);
+  if (alive(dia)) await syncDiamondLeader(dia, blk, null);
 }
 
 // Diamond moved → its block statement moves with it. Diamond deleted → block goes too.
@@ -3056,8 +3298,11 @@ async function followDiamonds(ids) {
         const cd = alive(cn) ? readData(cn) : null;
         if (cd && (cd.from === id || cd.to === id)) removeConnector(cn, cd);
       }
-      const blkGone = await figma.getNodeByIdAsync((() => { try { return JSON.parse(lastDiamondInfo[id] || '{}').block || ''; } catch (e) { return ''; } })());
+      const lastObj = (() => { try { return JSON.parse(lastDiamondInfo[id] || '{}'); } catch (e) { return {}; } })();
+      const blkGone = lastObj.block ? await figma.getNodeByIdAsync(lastObj.block) : null;
       if (alive(blkGone)) blkGone.remove();
+      const ldGone = lastObj.leaderId ? await figma.getNodeByIdAsync(lastObj.leaderId) : null;
+      if (alive(ldGone)) { leaderIds.delete(ldGone.id); ldGone.remove(); }
       delete lastDiamondInfo[id];
       continue;
     }
@@ -3070,6 +3315,7 @@ async function followDiamonds(ids) {
     }
     if (dx || dy) { info.x = dia.x; info.y = dia.y; spd(dia, DIAMOND_KEY, JSON.stringify(info)); }
     await assignDiamondSides(dia);
+    await syncDiamondLeader(dia, blk, info);
   }
 }
 
@@ -3082,6 +3328,7 @@ async function setDiamondTone(dia, tone) {
   dia.strokes = [{ type: 'SOLID', color: tc.stroke }];
   const blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
   if (alive(blk)) applyTone(blk, tone);
+  await syncDiamondLeader(dia, blk, info);
 }
 
 // Make line `c` start from diamond `dia`.
@@ -3369,6 +3616,10 @@ function removeConnector(v, d) {
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
+  if (d && d.leaderId) {
+    leaderIds.delete(d.leaderId);
+    figma.getNodeByIdAsync(d.leaderId).then(ld => { if (alive(ld)) ld.remove(); });
+  }
   if (d) {
     for (const k of ['startOverlayId', 'endOverlayId']) {
       if (d[k]) {
@@ -3625,7 +3876,7 @@ function scanPage() {
   cons.forEach(n => {
     const d = readData(n);
     if (d && d.pts) linePts.set(n.id, d.pts);
-    if (d) connChildren.set(n.id, { labelId: d.labelId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+    if (d) connChildren.set(n.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   });
   overlayToConn.clear();
   try {
@@ -3633,6 +3884,7 @@ function scanPage() {
     overlayIds = new Set(ovs.map(n => n.id));
     ovs.forEach(n => { const owner = gpd(n, OVERLAY_KEY); if (owner) overlayToConn.set(n.id, owner); });
   } catch (e) { overlayIds = new Set(); }
+  try { leaderIds = new Set(tagged(page, LEADER_KEY).map(n => n.id)); } catch (e) { leaderIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
   try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
   labelIds = new Set(labs.map(n => n.id));
@@ -3852,7 +4104,14 @@ function onNodeChange(e) {
         if (p && (labelIds.has(p.id) || diamondBlockIds.has(p.id)) && !seen.has(p.id)) {
           seen.add(p.id);
           anchorLabelGrowth(p);
-          if (diamondBlockIds.has(p.id)) rememberBlockText(p);
+          if (diamondBlockIds.has(p.id)) {
+            rememberBlockText(p);
+            if (c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(pr => GEOM_PROPS.has(pr))) {
+              syncDiamondLeaderForBlock(p).catch(() => {});
+            }
+          } else if (labelIds.has(p.id) && gpd(p, 'style') === 'block' && c.type === 'PROPERTY_CHANGE' && (c.properties || []).some(pr => GEOM_PROPS.has(pr))) {
+            syncBlockLeaderLive(p).catch(() => {});
+          }
         }
       }
     } catch (err) { /* ignore */ }
@@ -3863,7 +4122,7 @@ function onNodeChange(e) {
   let hit = false;
   const now = Date.now();
   for (const c of e.nodeChanges) {
-    if (labelIds.has(c.id) || tipIds.has(c.id)) continue;
+    if (labelIds.has(c.id) || tipIds.has(c.id) || leaderIds.has(c.id)) continue;
     // Detect designer manual edits / deletes on connector vectors
     if (connectorIds.has(c.id)) {
       if (now - (lastSelfDraw.get(c.id) || 0) < 250) continue;
@@ -3874,6 +4133,7 @@ function onNodeChange(e) {
         linePts.delete(c.id);
         if (ch) {
           if (ch.labelId) figma.getNodeByIdAsync(ch.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(ch.labelId); }).catch(() => {});
+          if (ch.leaderId) { leaderIds.delete(ch.leaderId); figma.getNodeByIdAsync(ch.leaderId).then(ld => { if (alive(ld)) ld.remove(); }).catch(() => {}); }
           for (const oid of [ch.startOverlayId, ch.endOverlayId]) {
             if (!oid) continue;
             lastSelfDraw.set(oid, now);
@@ -4429,7 +4689,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '30';
+const ENGINE_VERSION = '31';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

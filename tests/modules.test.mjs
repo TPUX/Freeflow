@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, nearestPointOnPolyline, computeCalloutLeader };', ctx);
   return ctx.__exports;
 }
 
@@ -494,4 +494,22 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   const clampedX = applyBendOffset(basePts, { dx: -948, dy: 366 }, ['bottom', 'left'], EA, EB);
   assert.equal(clampedX.length, 5);
   assert.equal(clampedX[2].x, 1271); // >= p0.x (1255) + 16
+});
+
+test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proximity threshold', () => {
+  const { nearestPointOnPolyline, computeCalloutLeader } = loadRoutingModule();
+  const pts = [{ x: 0, y: 200 }, { x: 400, y: 200 }];
+  // 1. Proximate card (12px above line) -> null (no leader line needed)
+  const nearCard = { x: 100, y: 118, w: 200, h: 70 }; // bottom = 188, dist = 12
+  const pNear = nearestPointOnPolyline(pts, { x: 200, y: 153 });
+  assert.equal(computeCalloutLeader(nearCard, pNear, 20), null);
+
+  // 2. Detached card dragged 60px above line -> clean straight leader from card bottom edge to line anchor
+  const farCard = { x: 100, y: 70, w: 200, h: 70 }; // bottom = 140, dist = 60
+  const pFar = nearestPointOnPolyline(pts, { x: 200, y: 105 });
+  const ld = computeCalloutLeader(farCard, pFar, 20);
+  assert.ok(ld !== null);
+  assert.deepEqual({ x: ld.from.x, y: ld.from.y }, { x: 200, y: 140 });
+  assert.deepEqual({ x: ld.to.x, y: ld.to.y }, { x: 200, y: 200 });
+  assert.equal(ld.dist, 60);
 });

@@ -1146,3 +1146,50 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   };
 }
 
+// Pure helper: closest point on a polyline `pts` to point `P`.
+function nearestPointOnPolyline(pts, P) {
+  if (!Array.isArray(pts) || pts.length < 2 || !P) return null;
+  let best = { x: pts[0].x, y: pts[0].y, dist: Infinity };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / l2)) : 0;
+    const qx = a.x + dx * u, qy = a.y + dy * u;
+    const d = Math.hypot(P.x - qx, P.y - qy);
+    if (d < best.dist) best = { x: qx, y: qy, dist: d };
+  }
+  return best;
+}
+
+// Pure helper: compute a subtle Callout Leader segment from a detached Condition/Branch card to its
+// anchor point on the connector/diamond. Returns null when the card is within Gestalt proximity (<= threshold).
+function computeCalloutLeader(cardBox, anchorPt, threshold) {
+  if (!cardBox || !anchorPt || !(cardBox.w > 0) || !(cardBox.h > 0)) return null;
+  const th = threshold != null ? threshold : 20;
+  const clampedX = Math.max(cardBox.x, Math.min(cardBox.x + cardBox.w, anchorPt.x));
+  const clampedY = Math.max(cardBox.y, Math.min(cardBox.y + cardBox.h, anchorPt.y));
+  const dist = Math.hypot(anchorPt.x - clampedX, anchorPt.y - clampedY);
+  if (dist <= th) return null;
+
+  // Exit cleanly from a flat edge inset 12px from the card's rounded corners
+  const insetX = Math.min(12, cardBox.w / 3);
+  const insetY = Math.min(12, cardBox.h / 3);
+  const cx = cardBox.x + cardBox.w / 2, cy = cardBox.y + cardBox.h / 2;
+  const dx = anchorPt.x - cx, dy = anchorPt.y - cy;
+  const outsideX = anchorPt.x < cardBox.x || anchorPt.x > cardBox.x + cardBox.w;
+  const outsideY = anchorPt.y < cardBox.y || anchorPt.y > cardBox.y + cardBox.h;
+  let fx, fy;
+  if (outsideY && (!outsideX || Math.abs(dy) / cardBox.h >= Math.abs(dx) / cardBox.w)) {
+    fy = dy < 0 ? cardBox.y : cardBox.y + cardBox.h;
+    fx = Math.max(cardBox.x + insetX, Math.min(cardBox.x + cardBox.w - insetX, anchorPt.x));
+  } else {
+    fx = dx < 0 ? cardBox.x : cardBox.x + cardBox.w;
+    fy = Math.max(cardBox.y + insetY, Math.min(cardBox.y + cardBox.h - insetY, anchorPt.y));
+  }
+  return {
+    from: { x: Math.round(fx * 10) / 10, y: Math.round(fy * 10) / 10 },
+    to: { x: Math.round(anchorPt.x * 10) / 10, y: Math.round(anchorPt.y * 10) / 10 },
+    dist: Math.round(dist * 10) / 10
+  };
+}
+

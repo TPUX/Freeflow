@@ -57,6 +57,7 @@ let autoConnect = true;         // Shift-click connecting on/off (remembered bet
 let connectorIds = new Set();
 let labelIds = new Set();
 let overlayIds = new Set();
+let leaderIds = new Set();
 let overlayToConn = new Map();    // overlayId → connectorId (survives overlay deletion for self-heal)
 let connChildren = new Map();     // connectorId → { labelId, startOverlayId, endOverlayId }
 let diamondBlockIds = new Set();
@@ -247,6 +248,12 @@ function isOverlay(n) {
   if (indexBuilt) return false;
   try { return gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; }
 }
+function isLeader(n) {
+  if (!alive(n)) return false;
+  if (leaderIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, LEADER_KEY) !== ''; } catch (e) { return false; }
+}
 function isTip(n) {
   if (!alive(n)) return false;
   if (tipIds.has(n.id)) return true;
@@ -268,9 +275,9 @@ function isDiamondBlock(n) {
 // Diamonds are normal connectable objects; their block statements are not.
 function isOurs(n) {
   if (!alive(n)) return false;
-  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
+  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || leaderIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
   if (indexBuilt) return isLabelPart(n);
-  return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
+  return isConnector(n) || isLabel(n) || isOverlay(n) || isLeader(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
 }
 function isLabelPart(n) {
   let p = n && n.parent;

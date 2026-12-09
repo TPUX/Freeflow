@@ -5,6 +5,7 @@
 const KEY = 'freeflow';            // pluginData on connector vectors (JSON)
 const LABEL_KEY = 'freeflowLabel'; // pluginData on label frames (connector id)
 const OVERLAY_KEY = 'freeflowOverlay'; // pluginData on front-layer inner end segments (connector id)
+const LEADER_KEY = 'freeflowLeader';   // pluginData on detached Condition/Branch callout leader lines (owner id)
 const LABEL_FONT = { family: 'Inter', style: 'Medium' };
 const LABEL_BOLD = { family: 'Inter', style: 'Semi Bold' };
 const TIP_KEY = 'freeflowTip';      // pluginData on the canvas tooltip (label style picker)
@@ -96,6 +97,6 @@ const DEFAULT_PRESETS = [
   { id: 'error', name: 'Error', color: '#FF3B30', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_EQUILATERAL', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 28;   // 28: unified compact canvas annotation tokens (Label 12px, Condition 14px/200px #1F2124, Branch 24px)
+const RENDER_VERSION = 29;   // 29: split-button + Add vertical menu & automatic callout leader for detached Condition/Branch cards
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 

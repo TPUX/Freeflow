@@ -282,7 +282,7 @@ async function draw(v) {
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   d.mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
-  connChildren.set(v.id, { labelId: d.labelId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
+  connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -381,6 +381,77 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   setDash(ov, s.dashed ? DASH.slice() : []);
 }
 
+// Callout Leader for detached Condition / Branch cards (> 20px from line/diamond):
+// 1px 50%-opacity dashed straight line + 5px solid circle anchor dot on the line/diamond.
+async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, existingLeaderId) {
+  let ld = existingLeaderId ? await figma.getNodeByIdAsync(existingLeaderId) : null;
+  if (!alive(ld)) ld = null;
+  const cardBox = alive(cardNode) ? box(cardNode) : null;
+  const geom = (cardBox && anchorPt) ? computeCalloutLeader(cardBox, anchorPt, 20) : null;
+  if (!geom) {
+    if (ld) { leaderIds.delete(ld.id); ld.remove(); }
+    return null;
+  }
+  if (!ld) {
+    ld = figma.createVector();
+    ld.name = 'Leader';
+    parent.appendChild(ld);
+    spd(ld, LEADER_KEY, ownerId);
+    leaderIds.add(ld.id);
+  } else {
+    leaderIds.add(ld.id);
+    if (ld.parent !== parent) parent.appendChild(ld);
+  }
+  // Keep leader tucked cleanly right underneath the card
+  if (alive(cardNode) && cardNode.parent === parent) {
+    const cIdx = parent.children.indexOf(cardNode);
+    const lIdx = parent.children.indexOf(ld);
+    if (cIdx >= 0 && lIdx > cIdx) {
+      try { parent.insertChild(cIdx, ld); } catch (e) { /* ignore */ }
+    }
+  }
+  const minX = Math.min(geom.from.x, geom.to.x), minY = Math.min(geom.from.y, geom.to.y);
+  const off = parentOffset(parent);
+  setNum(ld, 'x', minX - off.x);
+  setNum(ld, 'y', minY - off.y);
+  const verts = [
+    { x: geom.from.x - minX, y: geom.from.y - minY, strokeCap: 'NONE', strokeJoin: 'ROUND', cornerRadius: 0 },
+    { x: geom.to.x - minX, y: geom.to.y - minY, strokeCap: 'CIRCLE_FILLED', strokeJoin: 'ROUND', cornerRadius: 0 }
+  ];
+  try {
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  } catch (e) {
+    verts[1].strokeCap = 'ROUND';
+    await ld.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
+  }
+  if (ld.fills.length) ld.fills = [];
+  const rgb = hexToRgb(toneHex || IF_TAG);
+  setPaints(ld, 'strokes', [{ type: 'SOLID', color: rgb, opacity: 0.5 }]);
+  setNum(ld, 'strokeWeight', 1);
+  setDash(ld, [3, 3]);
+  return ld.id;
+}
+
+async function syncBlockLeaderLive(lab) {
+  if (!alive(lab) || gpd(lab, 'style') !== 'block') return;
+  const cid = gpd(lab, LABEL_KEY);
+  if (!cid) return;
+  const v = await figma.getNodeByIdAsync(cid);
+  const d = alive(v) ? readData(v) : null;
+  if (!d || !Array.isArray(d.pts) || d.pts.length < 2) return;
+  const cb = box(lab);
+  if (!cb) return;
+  const near = nearestPointOnPolyline(d.pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 });
+  const tone = (d.style && (d.style.tone || d.style.color)) || IF_TAG;
+  const nextId = await syncCalloutLeader(v.id, lab.parent, lab, near, tone, d.leaderId);
+  if (nextId !== (d.leaderId || null)) {
+    if (nextId) d.leaderId = nextId; else delete d.leaderId;
+    writeData(v, d);
+    const ch = connChildren.get(v.id);
+    if (ch) ch.leaderId = nextId;
+  }
+}
+
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
 async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
@@ -439,6 +510,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const text = String(d.label || '').trim();
   if (!text) {
     if (lab) { labelIds.delete(lab.id); lab.remove(); }
+    if (d.leaderId) { const ld = await figma.getNodeByIdAsync(d.leaderId); if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); } delete d.leaderId; }
     delete d.labelId; delete d.labelSynced; delete d.labelColor;
     writeData(v, d);
     return;
@@ -507,7 +579,18 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   // when first created or switched to Block; after that, moving the block or its
   // objects never snaps it back.
   const realign = !!d.realign; delete d.realign;   // alignment picked in the toolbar → move the block once
-  if (want === 'block' && !created && !realign) { anchorLabelGrowth(lab); d.labelLast = centerOf(lab); writeData(v, d); return; }
+  if (want === 'block' && !created && !realign) {
+    anchorLabelGrowth(lab);
+    d.labelLast = centerOf(lab);
+    if (pts) {
+      const cb = box(lab);
+      const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
+      const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+      if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
+    }
+    writeData(v, d);
+    return;
+  }
 
   const bw = lab.width, bh = lab.height;
   const off = parentOffset(parent);
@@ -558,6 +641,16 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   spd(lab, 'ax', want !== 'chip' ? 'left' : pos === 'left' ? 'right' : pos === 'right' ? 'left' : 'center');
   { const h0 = parseFloat(gpd(lab, 'h0')); if (!h0 || bh < h0) spd(lab, 'h0', String(bh)); }
   d.labelLast = centerOf(lab);   // so a later drag can be told apart from our own placement
+  if (want === 'block' && pts) {
+    const cb = box(lab);
+    const near = cb ? nearestPointOnPolyline(pts, { x: cb.x + cb.w / 2, y: cb.y + cb.h / 2 }) : null;
+    const nextLd = await syncCalloutLeader(v.id, parent, lab, near, s.tone || s.color, d.leaderId);
+    if (nextLd) d.leaderId = nextLd; else delete d.leaderId;
+  } else if (d.leaderId) {
+    const ld = await figma.getNodeByIdAsync(d.leaderId);
+    if (alive(ld)) { leaderIds.delete(ld.id); ld.remove(); }
+    delete d.leaderId;
+  }
   if ((tipLabel && tipLabel.id === lab.id) || (tipConnector && tipConnector.id === v.id)) positionTip();
   writeData(v, d);
 }
