@@ -162,6 +162,7 @@ async function draw(v) {
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
   s._directFrames = frameObstacles;
+  s._bendOffset = (s.path === 'elbow' && d.bendOffset) ? d.bendOffset : null;
   const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
   // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames.
@@ -196,9 +197,13 @@ async function draw(v) {
     ? g.segs
     : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
-  let minX = Infinity, minY = Infinity;
-  mainVerts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  mainVerts.forEach(p => {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+  });
   const off = parentOffset(v.parent);
+  lastSelfDraw.set(v.id, Date.now());
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
@@ -242,6 +247,7 @@ async function draw(v) {
     vertices.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await v.setVectorNetworkAsync({ vertices, segments, regions: [] });
   }
+  lastSelfDraw.set(v.id, Date.now());
 
   if (v.fills.length) v.fills = [];
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
@@ -270,6 +276,9 @@ async function draw(v) {
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
+  d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  d.mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
+  connChildren.set(v.id, { labelId: d.labelId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
@@ -317,7 +326,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let ov = d[key] ? await getNodeCached(d[key]) : null;
   if (!alive(ov)) ov = null;
   if (!segPts || segPts.length < 2) {
-    if (ov) { overlayIds.delete(ov.id); ov.remove(); }
+    if (ov) { lastSelfDraw.set(ov.id, Date.now()); overlayIds.delete(ov.id); overlayToConn.delete(ov.id); ov.remove(); }
     delete d[key];
     return;
   }
@@ -328,10 +337,12 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     par.appendChild(ov);
     spd(ov, OVERLAY_KEY, v.id);
     overlayIds.add(ov.id);
+    overlayToConn.set(ov.id, v.id);
     d[key] = ov.id;
   } else {
     setName(ov, v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)'));
     overlayIds.add(ov.id);
+    overlayToConn.set(ov.id, v.id);
     if (ov.parent !== par) {
       par.appendChild(ov);
     } else if (par.children[par.children.length - 1] !== ov) {
@@ -342,6 +353,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
   let minX = Infinity, minY = Infinity;
   segPts.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); });
   const off = parentOffset(par);
+  lastSelfDraw.set(ov.id, Date.now());
   setNum(ov, 'x', minX - off.x);
   setNum(ov, 'y', minY - off.y);
 
@@ -358,6 +370,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     verts.forEach(vt => { if (SAFE_CAPS.indexOf(vt.strokeCap) === -1) vt.strokeCap = 'ARROW_EQUILATERAL'; });
     await ov.setVectorNetworkAsync({ vertices: verts, segments: [{ start: 0, end: 1 }], regions: [] });
   }
+  lastSelfDraw.set(ov.id, Date.now());
   if (ov.fills.length) ov.fills = [];
   setPaints(ov, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(ov, 'strokeWeight', w);

@@ -502,10 +502,11 @@ function route(A, B, s, EA, EB, frames, others) {
     const fr = frames.concat([EA, EB]);
     const smart = gridRoute(p0, p3, da, db, A, B, fr, others) || (others && others.length ? gridRoute(p0, p3, da, db, A, B, fr, null) : null);
     if (smart) {
+      const adjusted = s._bendOffset ? applyBendOffset(smart, s._bendOffset, sides, EA, EB) : smart;
       const segs = [];
-      for (let i = 0; i < smart.length - 1; i++) segs.push({ start: i, end: i + 1 });
-      const pm = polyMid(smart);
-      return { verts: smart, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
+      for (let i = 0; i < adjusted.length - 1; i++) segs.push({ start: i, end: i + 1 });
+      const pm = polyMid(adjusted);
+      return { verts: adjusted, segs, mid: { x: pm.x, y: pm.y }, midDir: pm.dir, sides };
     }
   }
   // fallback — direct elbow: route between escape points, keeping vertical bends in visible
@@ -518,6 +519,7 @@ function route(A, B, s, EA, EB, frames, others) {
   else if (hA) pts = routeHV(q0, q3, da, db);
   else pts = routeHV(swapXY(q0), swapXY(q3), swapXY(da), swapXY(db)).map(swapXY);
   pts = simplify([p0].concat(pts, [p3]));
+  if (s._bendOffset) pts = applyBendOffset(pts, s._bendOffset, sides, EA, EB);
 
   const segs = [];
   for (let i = 0; i < pts.length - 1; i++) segs.push({ start: i, end: i + 1 });
@@ -978,5 +980,130 @@ function hasHorizCrossingVert(ptsA, ptsB) {
     }
   }
   return false;
+}
+
+// Pure helper: find longest interior horizontal & vertical segments of a polyline (excluding first/last anchored endpoints).
+function findInteriorChannels(pts) {
+  let bestH = null, bestV = null;
+  if (!pts || pts.length < 4) return { horiz: null, vert: null };
+  for (let i = 1; i < pts.length - 2; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+    if (dy < 0.5 && dx > 1) {
+      if (!bestH || dx > bestH.len) bestH = { i, len: dx, y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) };
+    } else if (dx < 0.5 && dy > 1) {
+      if (!bestV || dy > bestV.len) bestV = { i, len: dy, x: a.x, y1: Math.min(a.y, b.y), y2: Math.max(a.y, b.y) };
+    }
+  }
+  return { horiz: bestH, vert: bestV };
+}
+
+// Pure helper: apply a user-adjusted channel offset { dx, dy } to an elbow polyline while keeping
+// p0 / p3 strictly anchored and ensuring the first/last stub never folds backward into EA / EB.
+function applyBendOffset(pts, bendOffset, sides, EA, EB) {
+  if (!pts || pts.length < 4 || !bendOffset) return pts;
+  const dx = Number(bendOffset.dx) || 0;
+  const dy = Number(bendOffset.dy) || 0;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return pts;
+
+  const out = pts.map(p => ({ x: p.x, y: p.y }));
+  const { horiz, vert } = findInteriorChannels(out);
+  const p0 = out[0], pLast = out[out.length - 1];
+  const da = sides && SIDES[sides[0]];
+  const db = sides && SIDES[sides[1]];
+  const eA = EA && da ? pushToEdge(p0, da, EA) : p0;
+  const eB = EB && db ? pushToEdge(pLast, db, EB) : pLast;
+  const MIN_STUB = 4;
+
+  if (horiz && Math.abs(dy) >= 0.5) {
+    let nextY = horiz.y + dy;
+    // Clamp so vertical start/end stubs leaving EA/EB never fold backward into the screen
+    if (horiz.i === 1 && da && da.y !== 0) {
+      nextY = da.y > 0 ? Math.max(eA.y + MIN_STUB, nextY) : Math.min(eA.y - MIN_STUB, nextY);
+    }
+    if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
+      nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
+    }
+    out[horiz.i].y = nextY;
+    out[horiz.i + 1].y = nextY;
+  }
+
+  if (vert && Math.abs(dx) >= 0.5) {
+    let nextX = vert.x + dx;
+    if (vert.i === 1 && da && da.x !== 0) {
+      nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
+    }
+    if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
+      nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
+    }
+    out[vert.i].x = nextX;
+    out[vert.i + 1].x = nextX;
+  }
+
+  return simplify(out);
+}
+
+// Pure helper: extract the designer's intended channel offset { dx, dy } after a manual resize or
+// vector-edit of the connector's main vector. Returns null for rigid translations (accidental move)
+// or negligible changes so the caller snaps the connector cleanly back to its anchored route.
+function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, curBox, expBox) {
+  if (!Array.isArray(curSegs) || !curSegs.length || !Array.isArray(expectedMainPts) || expectedMainPts.length < 4) {
+    return null;
+  }
+  // Rigid translation check: same width & height within 1px while x/y shifted -> accidental Move, not channel resize
+  if (curBox && expBox) {
+    const dw = Math.abs(curBox.w - expBox.w), dh = Math.abs(curBox.h - expBox.h);
+    const tx = curBox.x - expBox.x, ty = curBox.y - expBox.y;
+    if (dw <= 1 && dh <= 1 && (Math.abs(tx) > 1 || Math.abs(ty) > 1)) {
+      const expSegs = [];
+      for (let i = 0; i < expectedMainPts.length - 1; i++) {
+        expSegs.push([expectedMainPts[i], expectedMainPts[i + 1]]);
+      }
+      const allRigid = curSegs.every(([a, b]) =>
+        expSegs.some(([ea, eb]) =>
+          (Math.abs((a.x - tx) - ea.x) <= 1.5 && Math.abs((a.y - ty) - ea.y) <= 1.5 &&
+           Math.abs((b.x - tx) - eb.x) <= 1.5 && Math.abs((b.y - ty) - eb.y) <= 1.5) ||
+          (Math.abs((a.x - tx) - eb.x) <= 1.5 && Math.abs((a.y - ty) - eb.y) <= 1.5 &&
+           Math.abs((b.x - tx) - ea.x) <= 1.5 && Math.abs((b.y - ty) - ea.y) <= 1.5)
+        )
+      );
+      if (allRigid) return null;
+    }
+  }
+
+  const { horiz, vert } = findInteriorChannels(expectedMainPts);
+  let deltaX = 0, deltaY = 0;
+
+  if (horiz) {
+    let bestOv = 0, bestY = null;
+    for (let i = 0; i < curSegs.length; i++) {
+      const a = curSegs[i][0], b = curSegs[i][1];
+      if (Math.abs(a.y - b.y) > 1 || Math.abs(a.x - b.x) < 2) continue;
+      const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x);
+      const ov = Math.min(x2, horiz.x2) - Math.max(x1, horiz.x1);
+      if (ov > bestOv) { bestOv = ov; bestY = (a.y + b.y) / 2; }
+    }
+    if (bestY !== null) deltaY = bestY - horiz.y;
+  }
+
+  if (vert) {
+    let bestOv = 0, bestX = null;
+    for (let i = 0; i < curSegs.length; i++) {
+      const a = curSegs[i][0], b = curSegs[i][1];
+      if (Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) < 2) continue;
+      const y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
+      const ov = Math.min(y2, vert.y2) - Math.max(y1, vert.y1);
+      if (ov > bestOv) { bestOv = ov; bestX = (a.x + b.x) / 2; }
+    }
+    if (bestX !== null) deltaX = bestX - vert.x;
+  }
+
+  if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return null;
+  const prevDx = (prevBendOffset && Number(prevBendOffset.dx)) || 0;
+  const prevDy = (prevBendOffset && Number(prevBendOffset.dy)) || 0;
+  return {
+    dx: Math.round(prevDx + (Math.abs(deltaX) >= 2 ? deltaX : 0)),
+    dy: Math.round(prevDy + (Math.abs(deltaY) >= 2 ? deltaY : 0))
+  };
 }
 

@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit };', ctx);
   return ctx.__exports;
 }
 
@@ -399,4 +399,50 @@ test('Config & Naming: built-in presets order and layer naming formatters', () =
   assert.equal(formatLabelLayerName('chip', '叫我昂'), 'Label · 叫我昂');
   assert.equal(formatLabelLayerName('block', '用户未绑定手机时进入引导流程页面并提示'), 'Condition · 用户未绑定手机时进入引导流程页面…');
   assert.equal(formatLabelLayerName('diamond', 'Label'), 'Branch');
+});
+
+test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual channel resize without disconnecting split-Z overlays', () => {
+  const { applyBendOffset, extractBendOffsetFromEdit, splitTunnelSegments } = loadRoutingModule();
+  // Exact geometry from Start -> Frame 2119902225 regression
+  const EA = { x: 1108, y: -1847, w: 307, h: 634 }; // bottom = -1213
+  const EB = { x: 2219, y: -1859, w: 307, h: 634 };
+  const basePts = [
+    { x: 1255, y: -1569 },
+    { x: 1255, y: -1197 },
+    { x: 2203, y: -1197 },
+    { x: 2203, y: -1530 },
+    { x: 2289, y: -1530 }
+  ];
+  const baseSplit = splitTunnelSegments(basePts, ['bottom', 'left'], EA, EB, 'elbow');
+  const expBox = { x: 1255, y: -1530, w: 964, h: 333 };
+
+  // 1. User stretches bottom resize handle from h=333 to h=411 (+78px)
+  const resizedSegs = [
+    [{ x: 1255, y: -1139 }, { x: 1255, y: -1119 }],
+    [{ x: 1255, y: -1119 }, { x: 2203, y: -1119 }],
+    [{ x: 2203, y: -1119 }, { x: 2203, y: -1530 }],
+    [{ x: 2203, y: -1530 }, { x: 2219, y: -1530 }]
+  ];
+  const off = extractBendOffsetFromEdit(resizedSegs, baseSplit.main, null, { x: 1255, y: -1530, w: 964, h: 411 }, expBox);
+  assert.deepEqual({ dx: off.dx, dy: off.dy }, { dx: 0, dy: 78 });
+
+  // Applying offset keeps startOverlay and main seamlessly joined at y=-1213 (0px gap) while bottom sits at y=-1119
+  const shifted = applyBendOffset(basePts, off, ['bottom', 'left'], EA, EB);
+  const shiftedSplit = splitTunnelSegments(shifted, ['bottom', 'left'], EA, EB, 'elbow');
+  assert.equal(shiftedSplit.startSeg[1].y, -1213);
+  assert.equal(shiftedSplit.main[0].y, -1213);
+  assert.equal(shiftedSplit.main[1].y, -1119);
+  assert.equal(shiftedSplit.main[2].y, -1119);
+
+  // 2. Accidental rigid move (translation only) -> returns null so connector snaps back
+  const movedSegs = baseSplit.main.slice(0, -1).map((p, i) => [
+    { x: p.x + 50, y: p.y + 30 },
+    { x: baseSplit.main[i + 1].x + 50, y: baseSplit.main[i + 1].y + 30 }
+  ]);
+  const moveOff = extractBendOffsetFromEdit(movedSegs, baseSplit.main, null, { x: 1305, y: -1500, w: 964, h: 333 }, expBox);
+  assert.equal(moveOff, null);
+
+  // 3. Clamping prevents folding upward into Start frame (must stay >= EA.bottom + 4 = -1209)
+  const clamped = applyBendOffset(basePts, { dx: 0, dy: -200 }, ['bottom', 'left'], EA, EB);
+  assert.equal(clamped[1].y, -1209);
 });
