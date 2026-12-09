@@ -465,51 +465,28 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
-        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 3 && Array.isArray(d.mainBox)) {
+        if (isManual && v.type === 'VECTOR') {
           const off = parentOffset(v.parent);
           const curBox = { x: off.x + v.x, y: off.y + v.y, w: v.width, h: v.height };
-          const expBox = { x: d.mainBox[0], y: d.mainBox[1], w: d.mainBox[2], h: d.mainBox[3] };
-          const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
-            Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
           const vn = v.vectorNetwork;
           const curVerts = (vn && Array.isArray(vn.vertices))
             ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
             : [];
-          if (d.mainPts.length === 3) {
-            const nextEndOff = extractLShapeEndOffset(curVerts, d.mainPts, d.sb, d.endOffset, curBox, expBox);
-            if (nextEndOff !== null) {
-              d.endOffset = nextEndOff;
-              writeData(v, d);
-              await draw(v);
-              continue;
-            }
-          } else {
-            const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
-              ? vn.segments.map(sg => {
-                  const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
-                  return [
-                    { x: curBox.x + va.x, y: curBox.y + va.y },
-                    { x: curBox.x + vb.x, y: curBox.y + vb.y }
-                  ];
-                })
-              : [];
-            const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
-            if (nextOff) {
-              d.bendOffset = nextOff;
-              writeData(v, d);
-              await draw(v);
-              continue;
-            }
-          }
-          // Skip redundant redraw if bounding box didn't drift
-          if (boxUnchanged && healIds.indexOf(id) === -1) {
-            const vertsDrifted = curVerts.some(p =>
-              !d.mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
-            );
-            if (!vertsDrifted) continue;
-          }
+          const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
+            ? vn.segments.map(sg => {
+                const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
+                return [
+                  { x: curBox.x + va.x, y: curBox.y + va.y },
+                  { x: curBox.x + vb.x, y: curBox.y + vb.y }
+                ];
+              })
+            : [];
+          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs });
+          if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
+          if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
+          else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
         }
-        // Snap back accidental move / heal moved or deleted overlay so line never disconnects
+        // Always redraw through ConnectorGeometry so continuity invariants hold 100%
         await draw(v);
       }
     }

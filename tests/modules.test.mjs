@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, extractLShapeEndOffset, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, extractLShapeEndOffset, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor, ConnectorGeometry };', ctx);
   return ctx.__exports;
 }
 
@@ -557,4 +557,52 @@ test('Branch Labels: pickNextBranchLabel sequences Yes -> No -> Else with semant
   const failed = findBranchLabelPreset('failed');
   assert.deepEqual({ text: failed.text, color: failed.color, dashed: failed.dashed }, { text: 'Failed', color: '#FF3B30', dashed: true });
   assert.equal(findBranchLabelPreset('Custom path'), null);
+});
+
+test('ConnectorGeometry Seam: enforces 0px split-Z continuity invariant across normal, bendOffset, and L-shape scenarios', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const EA = { x: 0, y: 0, w: 300, h: 600 };
+  const Mid = { x: 500, y: 0, w: 300, h: 600 };
+  const EB = { x: 1000, y: 0, w: 300, h: 600 };
+  const A = { x: 80, y: 200, w: 140, h: 80 };
+  const B = { x: 1080, y: 120, w: 40, h: 360 };
+
+  const assertInvariant = (plan, label) => {
+    for (let i = 0; i < plan.mainVerts.length - 1; i++) {
+      const p = plan.mainVerts[i], q = plan.mainVerts[i + 1];
+      assert.ok(Math.abs(p.x - q.x) <= 0.5 || Math.abs(p.y - q.y) <= 0.5, `${label}: non-orthogonal segment ${i}`);
+    }
+    if (plan.startSeg) {
+      assert.ok(Math.hypot(plan.startSeg[1].x - plan.mainVerts[0].x, plan.startSeg[1].y - plan.mainVerts[0].y) <= 0.5, `${label}: startOverlay gap`);
+    }
+    if (plan.endSeg) {
+      const last = plan.mainVerts[plan.mainVerts.length - 1];
+      assert.ok(Math.hypot(plan.endSeg[0].x - last.x, plan.endSeg[0].y - last.y) <= 0.5, `${label}: endOverlay gap`);
+    }
+  };
+
+  // 1. Nested-to-nested across middle frame with aggressive dy offset must NEVER detach endOverlay
+  const p1 = ConnectorGeometry.computeLayout({
+    A, B, style: { path: 'elbow', startSide: 'right', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' },
+    EA, EB, frameObstacles: [Mid], others: [], nestedEnd: true, bendOffset: { dx: 20, dy: 240 }
+  });
+  assertInvariant(p1, 'nested-to-nested');
+  assert.equal(p1.endSeg[0].y, p1.mainVerts[p1.mainVerts.length - 1].y);
+
+  // 2. 5-point bottom-to-left detour with manual dy=+78 preserves offset AND 0px start/end continuity
+  const p2 = ConnectorGeometry.computeLayout({
+    A, B, style: { path: 'elbow', startSide: 'bottom', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' },
+    EA, EB, frameObstacles: [Mid], others: [], nestedEnd: true, bendOffset: { dx: 0, dy: 78 }
+  });
+  assertInvariant(p2, 'bottom-to-left-detour');
+  assert.equal(p2.mainVerts[1].y, EA.y + EA.h + 16 + 78);
+
+  // 3. interpretManualEdit routes 3-point L-shape resize to endOffset and rigid move to snap-back
+  const lData = { mainPts: [{ x: 100, y: 0 }, { x: 100, y: 500 }, { x: 400, y: 500 }], mainBox: [100, 0, 300, 500], sb: 'left' };
+  const vEnd = ConnectorGeometry.interpretManualEdit(lData, {
+    curBox: { x: 100, y: 0, w: 300, h: 300 },
+    curVerts: [{ x: 100, y: 0 }, { x: 100, y: 300 }, { x: 400, y: 300 }],
+    curSegs: []
+  });
+  assert.deepEqual({ kind: vEnd.kind, endOffset: vEnd.endOffset }, { kind: 'end', endOffset: -200 });
 });

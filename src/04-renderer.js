@@ -155,46 +155,29 @@ async function draw(v) {
     slotOffset(v.id, a, sides0[0], 'from', cB),
     slotOffset(v.id, b, sides0[1], 'to', cA)
   ]);
-  s._o0 = slotA.off;
-  // Apply optional manual landing-edge offset (from dragging a 3-point L-shape), clamped safely inside target edge
-  let extraEndOff = Number(d.endOffset) || 0;
-  if (extraEndOff) {
-    const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
-    const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
-    const total = Math.max(-maxSpan, Math.min(maxSpan, slotB.off + extraEndOff));
-    s._o3 = total;
-  } else {
-    s._o3 = slotB.off;
-  }
   const others = [];
-  const useAvoid = s.routing === 'avoid';
   if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
-  s._directFrames = frameObstacles;
+  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
   // One-time heal if a v26 connector had a collapsed bendOffset from single-corner drag
   if (Number(d.ver) === 26 && d.bendOffset && Array.isArray(d.pts) && d.pts.length < 4) {
     delete d.bendOffset;
   }
-  s._bendOffset = (s.path === 'elbow' && d.bendOffset) ? d.bendOffset : null;
-  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
-  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames.
-  // Keep soft label obstacles separate: never treat them as screen walls, only prefer unoccupied runs.
-  const solidFrames = frameObstacles.filter(R => !R.cost).concat([EA, EB]);
-  const otherLabelBoxes = frameObstacles.filter(R => R.cost === LABEL_COST);
-  const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
-    ? pickVisibleLabelPoint(g.verts, solidFrames, s.radius, otherLabelBoxes)
-    : null;
-  const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
-  const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+  // Single Geometry Seam: ConnectorGeometry computes route, split-Z overlays, CAD gaps,
+  // visible label anchor, and enforces 0px continuity invariants.
+  const plan = ConnectorGeometry.computeLayout({
+    A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
+    bendOffset: d.bendOffset || null,
+    endOffset: d.endOffset || 0,
+    slotAOff: slotA.off,
+    slotBOff: slotB.off,
+    labelCost: LABEL_COST
+  });
+  if (plan.fellBack) { delete d.bendOffset; delete d.endOffset; }
 
-  // Option B ("Subway Tunnel") split-Z rendering:
-  // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
-  // while the inter-frame main span sits Behind frames so cross-screen lines stay clean underneath.
-  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
-  const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
-  const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+  const { labelAnchor, labelMid, labelDir, putMainInFront, mainVerts, minX, minY } = plan;
 
   const par = v.parent;
   if (par && 'children' in par && par.type !== 'INSTANCE') {
@@ -206,27 +189,20 @@ async function draw(v) {
   }
 
   const w = Math.max(0.5, Number(s.width) || 1);
-  const mainVerts = putMainInFront ? g.verts : tunnel.main;
   const mainSegs = (putMainInFront || s.path !== 'elbow')
-    ? g.segs
+    ? plan.segs
     : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  mainVerts.forEach(p => {
-    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-  });
   const off = parentOffset(v.parent);
   lastSelfDraw.set(v.id, Date.now());
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
-  const hasStartOv = !putMainInFront && !!tunnel.startSeg;
-  const hasEndOv = !putMainInFront && !!tunnel.endSeg;
+  const hasStartOv = !!plan.startSeg;
+  const hasEndOv = !!plan.endSeg;
   let vertices, segments;
-  if (s.path === 'elbow') {
-    const gapHalf = Math.max(4, Math.round(w * 2));
-    const net = buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius);
+  if (s.path === 'elbow' && plan.network) {
+    const net = plan.network;
     vertices = net.vertices.map(p => ({
       x: p.x - minX,
       y: p.y - minY,
@@ -270,12 +246,12 @@ async function draw(v) {
 
   setName(v, formatConnectorName(a, b));
   // Sync front-layer inner end segments (overlay stubs)
-  await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
-  await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
+  await syncOverlaySegment(v, d, 'startOverlayId', plan.startSeg, s.startCap, 'NONE', s, w);
+  await syncOverlaySegment(v, d, 'endOverlayId', plan.endSeg, 'NONE', s.endCap, s, w);
 
   const prevVer = Number(d.ver) || 0;
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
-  const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  const newPts = s.path === 'curved' ? [plan.verts[0], plan.mid, plan.verts[plan.verts.length - 1]] : plan.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   const ptsChanged = !ptsEqual(prevPts, newPts);
   // Migrate pre-v23 connectors that may have had labelT / labelPos polluted by frame-drag misdetection
   if (prevVer > 0 && prevVer < 23 && !d.userMovedLabel) {
@@ -286,12 +262,12 @@ async function draw(v) {
     }
   }
   d.sig = sigOf(A, B);
-  d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
+  d.sa = plan.sides[0]; d.sb = plan.sides[1]; d.o0 = plan.o0; d.o3 = plan.o3;
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-  d.mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
+  d.mainBox = plan.mainBox;
   connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);

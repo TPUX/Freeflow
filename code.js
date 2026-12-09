@@ -132,7 +132,7 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 36;   // 36: support manual landing-edge offset (d.endOffset) when dragging 3-point L-shape connectors
+const RENDER_VERSION = 37;   // 37: Stage 1 Deep Module ConnectorGeometry with hard continuity invariant enforcement
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -1468,44 +1468,51 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
   const MIN_STUB = 4;
 
   if (horiz && Math.abs(dy) >= 0.5) {
-    let nextY = horiz.y + dy;
-    // Clamp so vertical start/end stubs leaving EA/EB never fold backward into the screen
-    if (horiz.i === 1 && da && da.y !== 0) {
-      nextY = da.y > 0 ? Math.max(eA.y + MIN_STUB, nextY) : Math.min(eA.y - MIN_STUB, nextY);
+    // Never shift a horizontal leg if either endpoint is pinned horizontally to p0 or p3
+    const pinnedStart = horiz.i === 1 && da && da.x !== 0;
+    const pinnedEnd = horiz.i + 1 === out.length - 2 && db && db.x !== 0;
+    if (!pinnedStart && !pinnedEnd) {
+      let nextY = horiz.y + dy;
+      if (horiz.i === 1 && da && da.y !== 0) {
+        nextY = da.y > 0 ? Math.max(eA.y + MIN_STUB, nextY) : Math.min(eA.y - MIN_STUB, nextY);
+      }
+      if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
+        nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
+      }
+      const prevY = out[horiz.i - 1].y, afterY = out[horiz.i + 2].y;
+      if (Math.abs(prevY - horiz.y) > 1 && horiz.i !== 1) {
+        nextY = horiz.y > prevY ? Math.max(prevY + 16, nextY) : Math.min(prevY - 16, nextY);
+      }
+      if (Math.abs(afterY - horiz.y) > 1 && horiz.i + 1 !== out.length - 2) {
+        nextY = horiz.y > afterY ? Math.max(afterY + 16, nextY) : Math.min(afterY - 16, nextY);
+      }
+      out[horiz.i].y = nextY;
+      out[horiz.i + 1].y = nextY;
     }
-    if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
-      nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
-    }
-    // Preserve monotonicity relative to adjacent vertical legs so the elbow never collapses
-    const prevY = out[horiz.i - 1].y, afterY = out[horiz.i + 2].y;
-    if (Math.abs(prevY - horiz.y) > 1 && horiz.i !== 1) {
-      nextY = horiz.y > prevY ? Math.max(prevY + 16, nextY) : Math.min(prevY - 16, nextY);
-    }
-    if (Math.abs(afterY - horiz.y) > 1 && horiz.i + 1 !== out.length - 2) {
-      nextY = horiz.y > afterY ? Math.max(afterY + 16, nextY) : Math.min(afterY - 16, nextY);
-    }
-    out[horiz.i].y = nextY;
-    out[horiz.i + 1].y = nextY;
   }
 
   if (vert && Math.abs(dx) >= 0.5) {
-    let nextX = vert.x + dx;
-    if (vert.i === 1 && da && da.x !== 0) {
-      nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
+    // Never shift a vertical leg if either endpoint is pinned vertically to p0 or p3
+    const pinnedStart = vert.i === 1 && da && da.y !== 0;
+    const pinnedEnd = vert.i + 1 === out.length - 2 && db && db.y !== 0;
+    if (!pinnedStart && !pinnedEnd) {
+      let nextX = vert.x + dx;
+      if (vert.i === 1 && da && da.x !== 0) {
+        nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
+      }
+      if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
+        nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
+      }
+      const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
+      if (Math.abs(prevX - vert.x) > 1) {
+        nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
+      }
+      if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
+        nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
+      }
+      out[vert.i].x = nextX;
+      out[vert.i + 1].x = nextX;
     }
-    if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
-      nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
-    }
-    // Preserve monotonicity relative to adjacent horizontal legs so the vertical riser never collapses onto the opposite leg
-    const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
-    if (Math.abs(prevX - vert.x) > 1) {
-      nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
-    }
-    if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
-      nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
-    }
-    out[vert.i].x = nextX;
-    out[vert.i + 1].x = nextX;
   }
 
   return simplify(out);
@@ -1690,6 +1697,137 @@ function computeCalloutLeader(cardBox, anchorPt, threshold) {
   };
 }
 
+// ============================================================================
+// Deep Module: ConnectorGeometry (Single Seam for all connector layout math)
+// ============================================================================
+// Guarantees hard topological invariants before returning a ConnectorPlan:
+//   1. Every elbow segment in `mainVerts` is strictly orthogonal (zero slanted stubs).
+//   2. `startSeg[1] === mainVerts[0]` (0px gap) whenever split-Z start overlay exists.
+//   3. `mainVerts[last] === endSeg[0]` (0px gap) whenever split-Z end overlay exists.
+// If any manual offset violates an invariant, the module falls back cleanly to auto-route.
+function verifyElbowContinuity(mainVerts, startSeg, endSeg) {
+  if (!Array.isArray(mainVerts) || mainVerts.length < 2) return false;
+  for (let i = 0; i < mainVerts.length - 1; i++) {
+    const a = mainVerts[i], b = mainVerts[i + 1];
+    if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) return false;
+  }
+  if (startSeg && Math.hypot(startSeg[1].x - mainVerts[0].x, startSeg[1].y - mainVerts[0].y) > 0.5) return false;
+  const last = mainVerts[mainVerts.length - 1];
+  if (endSeg && Math.hypot(endSeg[0].x - last.x, endSeg[0].y - last.y) > 0.5) return false;
+  return true;
+}
+
+const ConnectorGeometry = {
+  computeLayout(spec) {
+    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, endOffset, slotAOff, slotBOff, labelCost } = spec;
+    const w = Math.max(0.5, Number(style.width) || 1);
+    const buildWith = (useBend, useEnd) => {
+      const s = Object.assign({}, style);
+      const sides0 = resolveSides(A, B, s, 0);
+      s._o0 = Number(slotAOff) || 0;
+      const extraEnd = Number(useEnd) || 0;
+      if (extraEnd) {
+        const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
+        const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
+        s._o3 = Math.max(-maxSpan, Math.min(maxSpan, (Number(slotBOff) || 0) + extraEnd));
+      } else {
+        s._o3 = Number(slotBOff) || 0;
+      }
+      const useAvoid = s.routing === 'avoid';
+      s._directFrames = frameObstacles || [];
+      s._bendOffset = (s.path === 'elbow' && useBend) ? useBend : null;
+      const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
+      const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
+      const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+      const mainVerts = putMainInFront ? g.verts : tunnel.main;
+      const startSeg = !putMainInFront ? tunnel.startSeg : null;
+      const endSeg = !putMainInFront ? tunnel.endSeg : null;
+      return { g, s, putMainInFront, mainVerts, startSeg, endSeg };
+    };
+
+    let res = buildWith(bendOffset, endOffset);
+    let fellBack = false;
+    if (res.s.path === 'elbow' && !verifyElbowContinuity(res.mainVerts, res.startSeg, res.endSeg)) {
+      res = buildWith(null, null);
+      fellBack = true;
+    }
+
+    const { g, s, putMainInFront, mainVerts, startSeg, endSeg } = res;
+    const solidFrames = (frameObstacles || []).filter(R => !R.cost).concat([EA, EB]);
+    const otherLabelBoxes = (frameObstacles || []).filter(R => labelCost != null && R.cost === labelCost);
+    const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
+      ? pickVisibleLabelPoint(g.verts, solidFrames, s.radius, otherLabelBoxes)
+      : null;
+    const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
+    const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    mainVerts.forEach(p => {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    });
+    const mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
+    const gapHalf = Math.max(4, Math.round(w * 2));
+    const network = s.path === 'elbow'
+      ? buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius)
+      : null;
+
+    return {
+      verts: g.verts,
+      segs: g.segs,
+      sides: g.sides,
+      o0: s._o0 || 0,
+      o3: s._o3 || 0,
+      putMainInFront,
+      mainVerts,
+      mainBox,
+      startSeg,
+      endSeg,
+      minX,
+      minY,
+      network,
+      labelAnchor,
+      labelMid,
+      labelDir,
+      mid: g.mid,
+      midDir: g.midDir,
+      fellBack
+    };
+  },
+
+  interpretManualEdit(prevData, liveEdit) {
+    const { mainPts, mainBox, sb, bendOffset, endOffset } = prevData || {};
+    const { curBox, curVerts, curSegs } = liveEdit || {};
+    if (!Array.isArray(mainPts) || mainPts.length < 3 || !Array.isArray(mainBox) || !curBox) {
+      return { kind: 'snap-back' };
+    }
+    const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };
+    const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
+      Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
+
+    if (mainPts.length === 3) {
+      const nextEnd = extractLShapeEndOffset(curVerts, mainPts, sb, endOffset, curBox, expBox);
+      if (nextEnd !== null) return { kind: 'end', endOffset: nextEnd };
+    } else {
+      const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts);
+      if (nextBend) return { kind: 'bend', bendOffset: nextBend };
+    }
+
+    if (boxUnchanged) {
+      const vertsDrifted = (curVerts || []).some(p =>
+        !mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
+      );
+      if (!vertsDrifted) return { kind: 'none' };
+    }
+    return { kind: 'snap-back' };
+  },
+
+  computeLeader: computeCalloutLeader,
+  computeDiamondLeaderAnchor
+};
+
 // === MODULE: src/04-renderer.js ===
 // ---------- placement ----------
 function ancestors(n) {
@@ -1848,46 +1986,29 @@ async function draw(v) {
     slotOffset(v.id, a, sides0[0], 'from', cB),
     slotOffset(v.id, b, sides0[1], 'to', cA)
   ]);
-  s._o0 = slotA.off;
-  // Apply optional manual landing-edge offset (from dragging a 3-point L-shape), clamped safely inside target edge
-  let extraEndOff = Number(d.endOffset) || 0;
-  if (extraEndOff) {
-    const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
-    const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
-    const total = Math.max(-maxSpan, Math.min(maxSpan, slotB.off + extraEndOff));
-    s._o3 = total;
-  } else {
-    s._o3 = slotB.off;
-  }
   const others = [];
-  const useAvoid = s.routing === 'avoid';
   if (s.path === 'elbow') linePts.forEach((pts, id) => { if (id !== v.id && connectorIds.has(id)) others.push(pts); });
   const EA = escapeBox(a, b), EB = escapeBox(b, a);
   const frameObstacles = routeFrames(a, b, A, B, v.id);
-  s._directFrames = frameObstacles;
+  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
   // One-time heal if a v26 connector had a collapsed bendOffset from single-corner drag
   if (Number(d.ver) === 26 && d.bendOffset && Array.isArray(d.pts) && d.pts.length < 4) {
     delete d.bendOffset;
   }
-  s._bendOffset = (s.path === 'elbow' && d.bendOffset) ? d.bendOffset : null;
-  const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
 
-  // Pick a visible inter-frame gap midpoint for labels when the line tunnels behind frames.
-  // Keep soft label obstacles separate: never treat them as screen walls, only prefer unoccupied runs.
-  const solidFrames = frameObstacles.filter(R => !R.cost).concat([EA, EB]);
-  const otherLabelBoxes = frameObstacles.filter(R => R.cost === LABEL_COST);
-  const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
-    ? pickVisibleLabelPoint(g.verts, solidFrames, s.radius, otherLabelBoxes)
-    : null;
-  const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
-  const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+  // Single Geometry Seam: ConnectorGeometry computes route, split-Z overlays, CAD gaps,
+  // visible label anchor, and enforces 0px continuity invariants.
+  const plan = ConnectorGeometry.computeLayout({
+    A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
+    bendOffset: d.bendOffset || null,
+    endOffset: d.endOffset || 0,
+    slotAOff: slotA.off,
+    slotBOff: slotB.off,
+    labelCost: LABEL_COST
+  });
+  if (plan.fellBack) { delete d.bendOffset; delete d.endOffset; }
 
-  // Option B ("Subway Tunnel") split-Z rendering:
-  // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
-  // while the inter-frame main span sits Behind frames so cross-screen lines stay clean underneath.
-  const nestedEnd = topOf(a).id !== a.id || topOf(b).id !== b.id;
-  const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
-  const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+  const { labelAnchor, labelMid, labelDir, putMainInFront, mainVerts, minX, minY } = plan;
 
   const par = v.parent;
   if (par && 'children' in par && par.type !== 'INSTANCE') {
@@ -1899,27 +2020,20 @@ async function draw(v) {
   }
 
   const w = Math.max(0.5, Number(s.width) || 1);
-  const mainVerts = putMainInFront ? g.verts : tunnel.main;
   const mainSegs = (putMainInFront || s.path !== 'elbow')
-    ? g.segs
+    ? plan.segs
     : mainVerts.slice(0, -1).map((_, i) => ({ start: i, end: i + 1 }));
 
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  mainVerts.forEach(p => {
-    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-  });
   const off = parentOffset(v.parent);
   lastSelfDraw.set(v.id, Date.now());
   setNum(v, 'x', minX - off.x);
   setNum(v, 'y', minY - off.y);
 
-  const hasStartOv = !putMainInFront && !!tunnel.startSeg;
-  const hasEndOv = !putMainInFront && !!tunnel.endSeg;
+  const hasStartOv = !!plan.startSeg;
+  const hasEndOv = !!plan.endSeg;
   let vertices, segments;
-  if (s.path === 'elbow') {
-    const gapHalf = Math.max(4, Math.round(w * 2));
-    const net = buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius);
+  if (s.path === 'elbow' && plan.network) {
+    const net = plan.network;
     vertices = net.vertices.map(p => ({
       x: p.x - minX,
       y: p.y - minY,
@@ -1963,12 +2077,12 @@ async function draw(v) {
 
   setName(v, formatConnectorName(a, b));
   // Sync front-layer inner end segments (overlay stubs)
-  await syncOverlaySegment(v, d, 'startOverlayId', hasStartOv ? tunnel.startSeg : null, s.startCap, 'NONE', s, w);
-  await syncOverlaySegment(v, d, 'endOverlayId', hasEndOv ? tunnel.endSeg : null, 'NONE', s.endCap, s, w);
+  await syncOverlaySegment(v, d, 'startOverlayId', plan.startSeg, s.startCap, 'NONE', s, w);
+  await syncOverlaySegment(v, d, 'endOverlayId', plan.endSeg, 'NONE', s.endCap, s, w);
 
   const prevVer = Number(d.ver) || 0;
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
-  const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  const newPts = s.path === 'curved' ? [plan.verts[0], plan.mid, plan.verts[plan.verts.length - 1]] : plan.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   const ptsChanged = !ptsEqual(prevPts, newPts);
   // Migrate pre-v23 connectors that may have had labelT / labelPos polluted by frame-drag misdetection
   if (prevVer > 0 && prevVer < 23 && !d.userMovedLabel) {
@@ -1979,12 +2093,12 @@ async function draw(v) {
     }
   }
   d.sig = sigOf(A, B);
-  d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
+  d.sa = plan.sides[0]; d.sb = plan.sides[1]; d.o0 = plan.o0; d.o3 = plan.o3;
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   d.mainPts = mainVerts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-  d.mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
+  d.mainBox = plan.mainBox;
   connChildren.set(v.id, { labelId: d.labelId || null, leaderId: d.leaderId || null, startOverlayId: d.startOverlayId || null, endOverlayId: d.endOverlayId || null });
   linePts.set(v.id, newPts);
   if (batchData) batchData.set(v.id, d);
@@ -4145,51 +4259,28 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
-        if (isManual && v.type === 'VECTOR' && Array.isArray(d.mainPts) && d.mainPts.length >= 3 && Array.isArray(d.mainBox)) {
+        if (isManual && v.type === 'VECTOR') {
           const off = parentOffset(v.parent);
           const curBox = { x: off.x + v.x, y: off.y + v.y, w: v.width, h: v.height };
-          const expBox = { x: d.mainBox[0], y: d.mainBox[1], w: d.mainBox[2], h: d.mainBox[3] };
-          const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
-            Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
           const vn = v.vectorNetwork;
           const curVerts = (vn && Array.isArray(vn.vertices))
             ? vn.vertices.map(vt => ({ x: curBox.x + vt.x, y: curBox.y + vt.y }))
             : [];
-          if (d.mainPts.length === 3) {
-            const nextEndOff = extractLShapeEndOffset(curVerts, d.mainPts, d.sb, d.endOffset, curBox, expBox);
-            if (nextEndOff !== null) {
-              d.endOffset = nextEndOff;
-              writeData(v, d);
-              await draw(v);
-              continue;
-            }
-          } else {
-            const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
-              ? vn.segments.map(sg => {
-                  const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
-                  return [
-                    { x: curBox.x + va.x, y: curBox.y + va.y },
-                    { x: curBox.x + vb.x, y: curBox.y + vb.y }
-                  ];
-                })
-              : [];
-            const nextOff = extractBendOffsetFromEdit(curSegs, d.mainPts, d.bendOffset, curBox, expBox, curVerts);
-            if (nextOff) {
-              d.bendOffset = nextOff;
-              writeData(v, d);
-              await draw(v);
-              continue;
-            }
-          }
-          // Skip redundant redraw if bounding box didn't drift
-          if (boxUnchanged && healIds.indexOf(id) === -1) {
-            const vertsDrifted = curVerts.some(p =>
-              !d.mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
-            );
-            if (!vertsDrifted) continue;
-          }
+          const curSegs = (vn && Array.isArray(vn.segments) && Array.isArray(vn.vertices))
+            ? vn.segments.map(sg => {
+                const va = vn.vertices[sg.start], vb = vn.vertices[sg.end];
+                return [
+                  { x: curBox.x + va.x, y: curBox.y + va.y },
+                  { x: curBox.x + vb.x, y: curBox.y + vb.y }
+                ];
+              })
+            : [];
+          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs });
+          if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
+          if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
+          else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
         }
-        // Snap back accidental move / heal moved or deleted overlay so line never disconnects
+        // Always redraw through ConnectorGeometry so continuity invariants hold 100%
         await draw(v);
       }
     }
@@ -4926,7 +5017,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '38';
+const ENGINE_VERSION = '39';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

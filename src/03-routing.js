@@ -1016,44 +1016,51 @@ function applyBendOffset(pts, bendOffset, sides, EA, EB) {
   const MIN_STUB = 4;
 
   if (horiz && Math.abs(dy) >= 0.5) {
-    let nextY = horiz.y + dy;
-    // Clamp so vertical start/end stubs leaving EA/EB never fold backward into the screen
-    if (horiz.i === 1 && da && da.y !== 0) {
-      nextY = da.y > 0 ? Math.max(eA.y + MIN_STUB, nextY) : Math.min(eA.y - MIN_STUB, nextY);
+    // Never shift a horizontal leg if either endpoint is pinned horizontally to p0 or p3
+    const pinnedStart = horiz.i === 1 && da && da.x !== 0;
+    const pinnedEnd = horiz.i + 1 === out.length - 2 && db && db.x !== 0;
+    if (!pinnedStart && !pinnedEnd) {
+      let nextY = horiz.y + dy;
+      if (horiz.i === 1 && da && da.y !== 0) {
+        nextY = da.y > 0 ? Math.max(eA.y + MIN_STUB, nextY) : Math.min(eA.y - MIN_STUB, nextY);
+      }
+      if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
+        nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
+      }
+      const prevY = out[horiz.i - 1].y, afterY = out[horiz.i + 2].y;
+      if (Math.abs(prevY - horiz.y) > 1 && horiz.i !== 1) {
+        nextY = horiz.y > prevY ? Math.max(prevY + 16, nextY) : Math.min(prevY - 16, nextY);
+      }
+      if (Math.abs(afterY - horiz.y) > 1 && horiz.i + 1 !== out.length - 2) {
+        nextY = horiz.y > afterY ? Math.max(afterY + 16, nextY) : Math.min(afterY - 16, nextY);
+      }
+      out[horiz.i].y = nextY;
+      out[horiz.i + 1].y = nextY;
     }
-    if (horiz.i + 1 === out.length - 2 && db && db.y !== 0) {
-      nextY = db.y > 0 ? Math.max(eB.y + MIN_STUB, nextY) : Math.min(eB.y - MIN_STUB, nextY);
-    }
-    // Preserve monotonicity relative to adjacent vertical legs so the elbow never collapses
-    const prevY = out[horiz.i - 1].y, afterY = out[horiz.i + 2].y;
-    if (Math.abs(prevY - horiz.y) > 1 && horiz.i !== 1) {
-      nextY = horiz.y > prevY ? Math.max(prevY + 16, nextY) : Math.min(prevY - 16, nextY);
-    }
-    if (Math.abs(afterY - horiz.y) > 1 && horiz.i + 1 !== out.length - 2) {
-      nextY = horiz.y > afterY ? Math.max(afterY + 16, nextY) : Math.min(afterY - 16, nextY);
-    }
-    out[horiz.i].y = nextY;
-    out[horiz.i + 1].y = nextY;
   }
 
   if (vert && Math.abs(dx) >= 0.5) {
-    let nextX = vert.x + dx;
-    if (vert.i === 1 && da && da.x !== 0) {
-      nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
+    // Never shift a vertical leg if either endpoint is pinned vertically to p0 or p3
+    const pinnedStart = vert.i === 1 && da && da.y !== 0;
+    const pinnedEnd = vert.i + 1 === out.length - 2 && db && db.y !== 0;
+    if (!pinnedStart && !pinnedEnd) {
+      let nextX = vert.x + dx;
+      if (vert.i === 1 && da && da.x !== 0) {
+        nextX = da.x > 0 ? Math.max(eA.x + MIN_STUB, nextX) : Math.min(eA.x - MIN_STUB, nextX);
+      }
+      if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
+        nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
+      }
+      const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
+      if (Math.abs(prevX - vert.x) > 1) {
+        nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
+      }
+      if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
+        nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
+      }
+      out[vert.i].x = nextX;
+      out[vert.i + 1].x = nextX;
     }
-    if (vert.i + 1 === out.length - 2 && db && db.x !== 0) {
-      nextX = db.x > 0 ? Math.max(eB.x + MIN_STUB, nextX) : Math.min(eB.x - MIN_STUB, nextX);
-    }
-    // Preserve monotonicity relative to adjacent horizontal legs so the vertical riser never collapses onto the opposite leg
-    const prevX = out[vert.i - 1].x, afterX = out[vert.i + 2].x;
-    if (Math.abs(prevX - vert.x) > 1) {
-      nextX = vert.x > prevX ? Math.max(prevX + 16, nextX) : Math.min(prevX - 16, nextX);
-    }
-    if (Math.abs(afterX - vert.x) > 1 && vert.i + 1 !== out.length - 2) {
-      nextX = vert.x > afterX ? Math.max(afterX + 16, nextX) : Math.min(afterX - 16, nextX);
-    }
-    out[vert.i].x = nextX;
-    out[vert.i + 1].x = nextX;
   }
 
   return simplify(out);
@@ -1237,4 +1244,135 @@ function computeCalloutLeader(cardBox, anchorPt, threshold) {
     dist: Math.round(dist * 10) / 10
   };
 }
+
+// ============================================================================
+// Deep Module: ConnectorGeometry (Single Seam for all connector layout math)
+// ============================================================================
+// Guarantees hard topological invariants before returning a ConnectorPlan:
+//   1. Every elbow segment in `mainVerts` is strictly orthogonal (zero slanted stubs).
+//   2. `startSeg[1] === mainVerts[0]` (0px gap) whenever split-Z start overlay exists.
+//   3. `mainVerts[last] === endSeg[0]` (0px gap) whenever split-Z end overlay exists.
+// If any manual offset violates an invariant, the module falls back cleanly to auto-route.
+function verifyElbowContinuity(mainVerts, startSeg, endSeg) {
+  if (!Array.isArray(mainVerts) || mainVerts.length < 2) return false;
+  for (let i = 0; i < mainVerts.length - 1; i++) {
+    const a = mainVerts[i], b = mainVerts[i + 1];
+    if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) return false;
+  }
+  if (startSeg && Math.hypot(startSeg[1].x - mainVerts[0].x, startSeg[1].y - mainVerts[0].y) > 0.5) return false;
+  const last = mainVerts[mainVerts.length - 1];
+  if (endSeg && Math.hypot(endSeg[0].x - last.x, endSeg[0].y - last.y) > 0.5) return false;
+  return true;
+}
+
+const ConnectorGeometry = {
+  computeLayout(spec) {
+    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, endOffset, slotAOff, slotBOff, labelCost } = spec;
+    const w = Math.max(0.5, Number(style.width) || 1);
+    const buildWith = (useBend, useEnd) => {
+      const s = Object.assign({}, style);
+      const sides0 = resolveSides(A, B, s, 0);
+      s._o0 = Number(slotAOff) || 0;
+      const extraEnd = Number(useEnd) || 0;
+      if (extraEnd) {
+        const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
+        const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
+        s._o3 = Math.max(-maxSpan, Math.min(maxSpan, (Number(slotBOff) || 0) + extraEnd));
+      } else {
+        s._o3 = Number(slotBOff) || 0;
+      }
+      const useAvoid = s.routing === 'avoid';
+      s._directFrames = frameObstacles || [];
+      s._bendOffset = (s.path === 'elbow' && useBend) ? useBend : null;
+      const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
+      const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
+      const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
+      const mainVerts = putMainInFront ? g.verts : tunnel.main;
+      const startSeg = !putMainInFront ? tunnel.startSeg : null;
+      const endSeg = !putMainInFront ? tunnel.endSeg : null;
+      return { g, s, putMainInFront, mainVerts, startSeg, endSeg };
+    };
+
+    let res = buildWith(bendOffset, endOffset);
+    let fellBack = false;
+    if (res.s.path === 'elbow' && !verifyElbowContinuity(res.mainVerts, res.startSeg, res.endSeg)) {
+      res = buildWith(null, null);
+      fellBack = true;
+    }
+
+    const { g, s, putMainInFront, mainVerts, startSeg, endSeg } = res;
+    const solidFrames = (frameObstacles || []).filter(R => !R.cost).concat([EA, EB]);
+    const otherLabelBoxes = (frameObstacles || []).filter(R => labelCost != null && R.cost === labelCost);
+    const labelAnchor = (s.path === 'elbow' || s.path === 'straight')
+      ? pickVisibleLabelPoint(g.verts, solidFrames, s.radius, otherLabelBoxes)
+      : null;
+    const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
+    const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    mainVerts.forEach(p => {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    });
+    const mainBox = [Math.round(minX), Math.round(minY), Math.round(maxX - minX), Math.round(maxY - minY)];
+    const gapHalf = Math.max(4, Math.round(w * 2));
+    const network = s.path === 'elbow'
+      ? buildElbowNetworkWithGaps(mainVerts, others, gapHalf, s.radius)
+      : null;
+
+    return {
+      verts: g.verts,
+      segs: g.segs,
+      sides: g.sides,
+      o0: s._o0 || 0,
+      o3: s._o3 || 0,
+      putMainInFront,
+      mainVerts,
+      mainBox,
+      startSeg,
+      endSeg,
+      minX,
+      minY,
+      network,
+      labelAnchor,
+      labelMid,
+      labelDir,
+      mid: g.mid,
+      midDir: g.midDir,
+      fellBack
+    };
+  },
+
+  interpretManualEdit(prevData, liveEdit) {
+    const { mainPts, mainBox, sb, bendOffset, endOffset } = prevData || {};
+    const { curBox, curVerts, curSegs } = liveEdit || {};
+    if (!Array.isArray(mainPts) || mainPts.length < 3 || !Array.isArray(mainBox) || !curBox) {
+      return { kind: 'snap-back' };
+    }
+    const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };
+    const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
+      Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
+
+    if (mainPts.length === 3) {
+      const nextEnd = extractLShapeEndOffset(curVerts, mainPts, sb, endOffset, curBox, expBox);
+      if (nextEnd !== null) return { kind: 'end', endOffset: nextEnd };
+    } else {
+      const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts);
+      if (nextBend) return { kind: 'bend', bendOffset: nextBend };
+    }
+
+    if (boxUnchanged) {
+      const vertsDrifted = (curVerts || []).some(p =>
+        !mainPts.some(q => Math.abs(q.x - p.x) <= 1.5 && Math.abs(q.y - p.y) <= 1.5)
+      );
+      if (!vertsDrifted) return { kind: 'none' };
+    }
+    return { kind: 'snap-back' };
+  },
+
+  computeLeader: computeCalloutLeader,
+  computeDiamondLeaderAnchor
+};
 

@@ -128,6 +128,6 @@ function pickNextBranchLabel(existingLabels) {
   }
   return { text: 'Case ' + (used.size + 1), color: '#FF9500', dashed: true };
 }
-const RENDER_VERSION = 36;   // 36: support manual landing-edge offset (d.endOffset) when dragging 3-point L-shape connectors
+const RENDER_VERSION = 37;   // 37: Stage 1 Deep Module ConnectorGeometry with hard continuity invariant enforcement
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
