@@ -236,6 +236,7 @@ body {
   color: var(--fc-text-primary);
 }
 .status-bar.is-paused { color: var(--fc-text-tertiary); }
+#app.collapsed .status-bar { border-bottom-color: transparent; }
 
 .status-text {
   overflow: hidden;
@@ -436,26 +437,105 @@ body {
 .color-swatch::-webkit-color-swatch-wrapper { padding: 0; }
 .color-swatch::-webkit-color-swatch { border: 0; border-radius: 2px; }
 
-.ctrl-select {
+/* ---------- Figma UI3 Custom Cap Dropdown (with directional SVG shape preview) ---------- */
+.cap-select {
+  position: relative;
+  width: 100%;
+}
+
+.cap-trigger {
   width: 100%;
   height: var(--fc-ctrl-h);
-  padding: 0 22px 0 8px;
+  padding: 0 22px 0 7px;
   border-radius: var(--fc-radius-control);
   border: 1px solid transparent;
   background: var(--fc-bg-control);
   color: var(--fc-text-primary);
   font: var(--fc-font-weight-value) var(--fc-font-size-value)/var(--fc-line-height-ui) var(--fc-font-family);
-  outline: 0;
   cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  outline: 0;
+  text-align: left;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none'%3E%3Cpath d='M2.5 3.75L5 6.25L7.5 3.75' stroke='%23ffffff' stroke-opacity='0.6' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 7px center;
   transition: border-color var(--fc-motion-fast);
 }
-.ctrl-select:hover { border-color: var(--fc-border-control); }
-.ctrl-select:focus { border-color: var(--fc-border-focus); }
+.cap-trigger:hover { border-color: var(--fc-border-control); }
+.cap-select.is-open .cap-trigger,
+.cap-trigger:focus-visible { border-color: var(--fc-border-focus); }
+
+.cap-ico {
+  width: 16px;
+  height: 12px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fc-text-primary);
+}
+.cap-ico svg { width: 16px; height: 12px; display: block; }
+
+.cap-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.cap-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 152px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #1e1e1e;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  z-index: 60;
+}
+.cap-select[data-dir="end"] .cap-menu { left: auto; right: 0; }
+.cap-select.is-open .cap-menu { display: flex; flex-direction: column; gap: 1px; }
+
+.cap-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cap-opt {
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fc-text-primary);
+  font: var(--fc-font-weight-value) var(--fc-font-size-value)/24px var(--fc-font-family);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background 80ms ease;
+}
+.cap-opt:hover { background: var(--fc-bg-brand); color: var(--fc-text-onbrand); }
+
+.cap-check {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+}
+.cap-opt.is-selected .cap-check { opacity: 1; }
+.cap-check svg { width: 10px; height: 10px; }
 
 /* ---------- Anchor Side Picker (borderless UI3 surface) ---------- */
 .anchor-card {
@@ -577,7 +657,54 @@ body {
       </div>
     </div>
 
-    <!-- Section 2: Line (Path, Style, Color, Stroke, Radius) -->
+    <!-- Section 2: Endpoints (Caps & Side Anchors) -->
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">Endpoints</span>
+      </div>
+      <div class="row">
+        <div class="field">
+          <span class="field-lbl">Start cap</span>
+          <div class="cap-select" id="startCap" data-dir="start"></div>
+        </div>
+        <div class="field">
+          <span class="field-lbl">End cap</span>
+          <div class="cap-select" id="endCap" data-dir="end"></div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="anchor-card">
+          <div class="pick" id="startSide">
+            <div class="box"></div>
+            <button type="button" data-v="top" title="Top"></button>
+            <button type="button" data-v="right" title="Right"></button>
+            <button type="button" data-v="bottom" title="Bottom"></button>
+            <button type="button" data-v="left" title="Left"></button>
+            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">Start</span>
+            <span class="anchor-v" id="startSideName">Auto</span>
+          </div>
+        </div>
+        <div class="anchor-card">
+          <div class="pick" id="endSide">
+            <div class="box"></div>
+            <button type="button" data-v="top" title="Top"></button>
+            <button type="button" data-v="right" title="Right"></button>
+            <button type="button" data-v="bottom" title="Bottom"></button>
+            <button type="button" data-v="left" title="Left"></button>
+            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">End</span>
+            <span class="anchor-v" id="endSideName">Auto</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 3: Line (Path, Style, Color, Stroke, Radius) -->
     <div class="section">
       <div class="sec-head">
         <span class="sec-title">Line</span>
@@ -628,58 +755,10 @@ body {
       </div>
     </div>
 
-    <!-- Section 3: Endpoints (Caps & Side Anchors) -->
-    <div class="section">
-      <div class="sec-head">
-        <span class="sec-title">Endpoints</span>
-      </div>
-      <div class="row">
-        <div class="field">
-          <span class="field-lbl">Start cap</span>
-          <select class="ctrl-select" id="startCap"></select>
-        </div>
-        <div class="field">
-          <span class="field-lbl">End cap</span>
-          <select class="ctrl-select" id="endCap"></select>
-        </div>
-      </div>
-      <div class="row">
-        <div class="anchor-card">
-          <div class="pick" id="startSide">
-            <div class="box"></div>
-            <button type="button" data-v="top" title="Top"></button>
-            <button type="button" data-v="right" title="Right"></button>
-            <button type="button" data-v="bottom" title="Bottom"></button>
-            <button type="button" data-v="left" title="Left"></button>
-            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
-          </div>
-          <div class="anchor-meta">
-            <span class="anchor-k">Start</span>
-            <span class="anchor-v" id="startSideName">Auto</span>
-          </div>
-        </div>
-        <div class="anchor-card">
-          <div class="pick" id="endSide">
-            <div class="box"></div>
-            <button type="button" data-v="top" title="Top"></button>
-            <button type="button" data-v="right" title="Right"></button>
-            <button type="button" data-v="bottom" title="Bottom"></button>
-            <button type="button" data-v="left" title="Left"></button>
-            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
-          </div>
-          <div class="anchor-meta">
-            <span class="anchor-k">End</span>
-            <span class="anchor-v" id="endSideName">Auto</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Section 4: Label -->
     <div class="section">
       <div class="sec-head">
         <span class="sec-title">Label</span>
-        <span class="sec-meta" id="labelHint">Select a line</span>
       </div>
       <div class="ctrl-box is-disabled" id="labelTextBox">
         <input type="text" class="ctrl-input" id="labelText" placeholder="Type label…" disabled />
@@ -953,20 +1032,133 @@ function createLineSectionComponent(ctx) {
 }
 
 // --- ui/components/endpoints-section.js ---
-// Endpoints section component: Start/End caps + Start/End side anchor pickers
+// Endpoints section component: Figma-style directional SVG Cap dropdowns + Start/End side anchor pickers
 function createEndpointsSectionComponent(ctx) {
   const { $, update } = ctx;
+
+  // Ordered into 2 groups (Basic caps | Arrow caps) matching Figma's Start/End point menu
   const CAPS = [
-    ['NONE', 'None'], ['ARROW_LINES', 'Arrow'], ['ARROW_EQUILATERAL', 'Triangle'],
-    ['CIRCLE_FILLED', 'Circle'], ['DIAMOND_FILLED', 'Diamond'], ['ROUND', 'Round']
+    { value: 'NONE', label: 'None', short: 'None', group: 'basic' },
+    { value: 'ROUND', label: 'Round', short: 'Round', group: 'basic' },
+    { value: 'ARROW_LINES', label: 'Line arrow', short: 'Arrow', group: 'arrow' },
+    { value: 'ARROW_EQUILATERAL', label: 'Triangle arrow', short: 'Triangle', group: 'arrow' },
+    { value: 'CIRCLE_FILLED', label: 'Circle arrow', short: 'Circle', group: 'arrow' },
+    { value: 'DIAMOND_FILLED', label: 'Diamond arrow', short: 'Diamond', group: 'arrow' }
   ];
 
-  ['startCap', 'endCap'].forEach(id => {
-    $(id).innerHTML = CAPS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  // Directional SVG previews: `start` points left (←), `end` points right (→)
+  function capIconSvg(value, dir) {
+    const flip = dir === 'start' ? ' transform="translate(16,0) scale(-1,1)"' : '';
+    let inner = '';
+    switch (value) {
+      case 'NONE':
+        inner = '<path d="M2 6h12" stroke="currentColor" stroke-width="1.35" stroke-linecap="butt"/>';
+        break;
+      case 'ROUND':
+        inner = '<path d="M2 6h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>';
+        break;
+      case 'ARROW_LINES':
+        inner = '<path d="M2 6h11.5M9.5 2.5L13.5 6L9.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
+        break;
+      case 'ARROW_EQUILATERAL':
+        inner = '<path d="M2 6h7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M9.5 3L14 6L9.5 9Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>';
+        break;
+      case 'CIRCLE_FILLED':
+        inner = '<path d="M2 6h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="11.5" cy="6" r="2.6" fill="currentColor"/>';
+        break;
+      case 'DIAMOND_FILLED':
+        inner = '<path d="M2 6h6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M8.5 6L11.5 3L14.5 6L11.5 9Z" fill="currentColor"/>';
+        break;
+      default:
+        inner = '<path d="M2 6h12" stroke="currentColor" stroke-width="1.35"/>';
+    }
+    return `<svg viewBox="0 0 16 12" fill="none" aria-hidden="true"><g${flip}>${inner}</g></svg>`;
+  }
+
+  const CHECK_SVG = '<svg viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 5.2L4.2 7.4L8.2 2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  const dropdowns = {};
+  const allDropdowns = [];
+
+  function closeAll(except) {
+    allDropdowns.forEach(dd => {
+      if (dd !== except) dd.el.classList.remove('is-open');
+    });
+  }
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.cap-select')) closeAll(null);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeAll(null);
   });
 
-  $('startCap').addEventListener('change', e => update({ startCap: e.target.value }));
-  $('endCap').addEventListener('change', e => update({ endCap: e.target.value }));
+  function initCapDropdown(id, settingKey, dir) {
+    const el = $(id);
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'cap-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.innerHTML = '<span class="cap-ico"></span><span class="cap-label"></span>';
+
+    const menu = document.createElement('div');
+    menu.className = 'cap-menu';
+    menu.setAttribute('role', 'listbox');
+
+    let lastGroup = '';
+    const optEls = {};
+    CAPS.forEach(item => {
+      if (lastGroup && item.group !== lastGroup) {
+        const sep = document.createElement('div');
+        sep.className = 'cap-sep';
+        menu.appendChild(sep);
+      }
+      lastGroup = item.group;
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'cap-opt';
+      opt.setAttribute('role', 'option');
+      opt.dataset.v = item.value;
+      opt.innerHTML = `<span class="cap-check">${CHECK_SVG}</span><span class="cap-ico">${capIconSvg(item.value, dir)}</span><span>${item.label}</span>`;
+      opt.addEventListener('click', () => {
+        el.classList.remove('is-open');
+        update({ [settingKey]: item.value });
+      });
+      menu.appendChild(opt);
+      optEls[item.value] = opt;
+    });
+
+    el.innerHTML = '';
+    el.appendChild(trigger);
+    el.appendChild(menu);
+
+    const dd = {
+      el,
+      setValue(val) {
+        const item = CAPS.find(c => c.value === val) || CAPS[0];
+        trigger.querySelector('.cap-ico').innerHTML = capIconSvg(item.value, dir);
+        trigger.querySelector('.cap-label').textContent = item.short;
+        CAPS.forEach(c => {
+          const isSel = c.value === item.value;
+          optEls[c.value].classList.toggle('is-selected', isSel);
+          optEls[c.value].setAttribute('aria-selected', String(isSel));
+        });
+      }
+    };
+
+    trigger.addEventListener('click', e => {
+      e.stopPropagation();
+      const willOpen = !el.classList.contains('is-open');
+      closeAll(dd);
+      el.classList.toggle('is-open', willOpen);
+    });
+
+    dropdowns[settingKey] = dd;
+    allDropdowns.push(dd);
+  }
+
+  initCapDropdown('startCap', 'startCap', 'start');
+  initCapDropdown('endCap', 'endCap', 'end');
 
   ['startSide', 'endSide'].forEach(k => {
     $(k).addEventListener('click', e => {
@@ -976,8 +1168,8 @@ function createEndpointsSectionComponent(ctx) {
   });
 
   function render(s) {
-    $('startCap').value = s.startCap || 'NONE';
-    $('endCap').value = s.endCap || 'ARROW_LINES';
+    dropdowns.startCap.setValue(s.startCap || 'NONE');
+    dropdowns.endCap.setValue(s.endCap || 'ARROW_LINES');
     ['startSide', 'endSide'].forEach(k => {
       const v = s[k] || 'auto';
       $(k).querySelectorAll('button').forEach(b => b.classList.toggle('is-on', b.dataset.v === v));
@@ -994,7 +1186,6 @@ function createLabelSectionComponent(ctx) {
   const { $, send, update } = ctx;
   const input = $('labelText');
   const box = $('labelTextBox');
-  const hint = $('labelHint');
   const posSeg = $('labelPos');
   let active = false;
   let timer = null;
@@ -1037,7 +1228,6 @@ function createLabelSectionComponent(ctx) {
     active = !!hasConnector;
     input.disabled = !active;
     box.classList.toggle('is-disabled', !active);
-    hint.textContent = active ? 'Esc to clear' : 'Select a line';
     if (document.activeElement !== input) {
       input.value = active ? (currentLabel || '') : '';
     }

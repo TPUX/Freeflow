@@ -3,7 +3,6 @@ function createLabelSectionComponent(ctx) {
   const { $, send, update } = ctx;
   const input = $('labelText');
   const box = $('labelTextBox');
-  const hint = $('labelHint');
   const posSeg = $('labelPos');
   let active = false;
   let timer = null;
@@ -46,7 +45,6 @@ function createLabelSectionComponent(ctx) {
     active = !!hasConnector;
     input.disabled = !active;
     box.classList.toggle('is-disabled', !active);
-    hint.textContent = active ? 'Esc to clear' : 'Select a line';
     if (document.activeElement !== input) {
       input.value = active ? (currentLabel || '') : '';
     }

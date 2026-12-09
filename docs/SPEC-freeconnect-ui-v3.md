@@ -40,7 +40,11 @@
 2. **Section 1：`Presets`**
    - 区块头：`Presets`（`11px SemiBold` 纯白） + 右侧状态/动作（偏离预设时显示 `Custom` 弱标签 + `+ Save` 文字按钮）。
    - 内容：流式胶囊列表，**当前匹配样式的 Preset 显示 `.is-active`（浅蓝底 + 蓝框 + 纯白字）**；支持自定义预设悬停删除。
-3. **Section 2：`Line`（补齐缺失的区块名与字段标签）**
+3. **Section 2：`Endpoints`（位于 `Line` 之上，符合先定端头与连接边的心智）**
+   - 区块头：`Endpoints`（`11px SemiBold` 纯白）。
+   - 行 1：`Start cap` / `End cap` 两列自定义下拉框（仿 Figma 原生 `Start point / End point`，含方向性 SVG 形状预览：`Start` 朝左、`End` 朝右，分组分割线与选中打勾）。
+   - 行 2：`Start` / `End` 两列紧凑方向选择器（`Auto` / `Top` / `Right` / `Bottom` / `Left`）。
+4. **Section 3：`Line`（补齐缺失的区块名与字段标签）**
    - 区块头：`Line`（`11px SemiBold` 纯白）。
    - 行 1（两列并排，各带明确字段标签）：
      - 左列 `Path`（3 格分段：Elbow / Curved / Straight）
@@ -49,12 +53,8 @@
      - `Color`（色块 + Hex 输入）
      - `Stroke`（前缀图标 + 数字步进）
      - `Radius`（前缀图标 + 数字步进，仅 Elbow 可用，其他路径置灰禁用）
-4. **Section 3：`Endpoints`**
-   - 区块头：`Endpoints`（`11px SemiBold` 纯白）。
-   - 行 1：`Start cap` / `End cap` 两列下拉框（`24px` 无描边风格）。
-   - 行 2：`Start` / `End` 两列紧凑方向选择器（`Auto` / `Top` / `Right` / `Bottom` / `Left`）。
 5. **Section 4：`Label`**
-   - 区块头：`Label`（`11px SemiBold` 纯白） + 右侧实时状态（如 `Select a line` / `Esc to clear`）。
+   - 区块头：`Label`（`11px SemiBold` 纯白，简洁无冗余提示）。
    - 行 1：文本输入框（`24px`）。
    - 行 2：字段标签 `Position` + 5 格分段（Left / Center / Right / Top / Bottom）。
 

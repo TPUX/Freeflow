@@ -48,7 +48,54 @@
       </div>
     </div>
 
-    <!-- Section 2: Line (Path, Style, Color, Stroke, Radius) -->
+    <!-- Section 2: Endpoints (Caps & Side Anchors) -->
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">Endpoints</span>
+      </div>
+      <div class="row">
+        <div class="field">
+          <span class="field-lbl">Start cap</span>
+          <div class="cap-select" id="startCap" data-dir="start"></div>
+        </div>
+        <div class="field">
+          <span class="field-lbl">End cap</span>
+          <div class="cap-select" id="endCap" data-dir="end"></div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="anchor-card">
+          <div class="pick" id="startSide">
+            <div class="box"></div>
+            <button type="button" data-v="top" title="Top"></button>
+            <button type="button" data-v="right" title="Right"></button>
+            <button type="button" data-v="bottom" title="Bottom"></button>
+            <button type="button" data-v="left" title="Left"></button>
+            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">Start</span>
+            <span class="anchor-v" id="startSideName">Auto</span>
+          </div>
+        </div>
+        <div class="anchor-card">
+          <div class="pick" id="endSide">
+            <div class="box"></div>
+            <button type="button" data-v="top" title="Top"></button>
+            <button type="button" data-v="right" title="Right"></button>
+            <button type="button" data-v="bottom" title="Bottom"></button>
+            <button type="button" data-v="left" title="Left"></button>
+            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">End</span>
+            <span class="anchor-v" id="endSideName">Auto</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 3: Line (Path, Style, Color, Stroke, Radius) -->
     <div class="section">
       <div class="sec-head">
         <span class="sec-title">Line</span>
@@ -99,58 +146,10 @@
       </div>
     </div>
 
-    <!-- Section 3: Endpoints (Caps & Side Anchors) -->
-    <div class="section">
-      <div class="sec-head">
-        <span class="sec-title">Endpoints</span>
-      </div>
-      <div class="row">
-        <div class="field">
-          <span class="field-lbl">Start cap</span>
-          <select class="ctrl-select" id="startCap"></select>
-        </div>
-        <div class="field">
-          <span class="field-lbl">End cap</span>
-          <select class="ctrl-select" id="endCap"></select>
-        </div>
-      </div>
-      <div class="row">
-        <div class="anchor-card">
-          <div class="pick" id="startSide">
-            <div class="box"></div>
-            <button type="button" data-v="top" title="Top"></button>
-            <button type="button" data-v="right" title="Right"></button>
-            <button type="button" data-v="bottom" title="Bottom"></button>
-            <button type="button" data-v="left" title="Left"></button>
-            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
-          </div>
-          <div class="anchor-meta">
-            <span class="anchor-k">Start</span>
-            <span class="anchor-v" id="startSideName">Auto</span>
-          </div>
-        </div>
-        <div class="anchor-card">
-          <div class="pick" id="endSide">
-            <div class="box"></div>
-            <button type="button" data-v="top" title="Top"></button>
-            <button type="button" data-v="right" title="Right"></button>
-            <button type="button" data-v="bottom" title="Bottom"></button>
-            <button type="button" data-v="left" title="Left"></button>
-            <button type="button" data-v="auto" title="Auto (shortest path)">A</button>
-          </div>
-          <div class="anchor-meta">
-            <span class="anchor-k">End</span>
-            <span class="anchor-v" id="endSideName">Auto</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Section 4: Label -->
     <div class="section">
       <div class="sec-head">
         <span class="sec-title">Label</span>
-        <span class="sec-meta" id="labelHint">Select a line</span>
       </div>
       <div class="ctrl-box is-disabled" id="labelTextBox">
         <input type="text" class="ctrl-input" id="labelText" placeholder="Type label…" disabled />
