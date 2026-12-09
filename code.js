@@ -159,12 +159,12 @@ let connectorIds = new Set();
 let labelIds = new Set();
 let overlayIds = new Set();
 let diamondBlockIds = new Set();
-let nodeDataCache = new Map(); // connector id → parsed pluginData JSON (zero repeat JSON.parse / IPC)
 const loadedFonts = new Set(); // "family|style" already loaded in this session
 let batchDepth = 0;
 let batchNodes = null;         // Map<id, node|null> valid for one refresh pass
 let batchBoxes = null;         // Map<id, box|null> valid for one refresh pass
 let batchFrames = null;        // Map<lcaId, Array<cachedFrame>> valid for one refresh pass
+let batchData = null;          // Map<connectorId, parsedData> valid for one refresh pass (zero stale reads after Undo)
 let endIndex = new Map();     // object id (an end, or a frame/section around an end) → connector ids
 let byEnd = new Map();        // end object id → connector ids (direct ends only)
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
@@ -200,18 +200,17 @@ function styleOf(s) { const o = {}; STYLE_KEYS.forEach(k => { o[k] = s[k]; }); r
 function alive(n) { return !!n && !n.removed; }
 function readData(n) {
   if (!n) return null;
-  const cached = nodeDataCache.get(n.id);
-  if (cached) return cached;
+  if (batchData && batchData.has(n.id)) return batchData.get(n.id);
   try {
     const raw = gpd(n, KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    nodeDataCache.set(n.id, parsed);
+    if (batchData) batchData.set(n.id, parsed);
     return parsed;
   } catch (e) { return null; }
 }
 function writeData(n, d) {
-  nodeDataCache.set(n.id, d);
+  if (batchData) batchData.set(n.id, d);
   spd(n, KEY, JSON.stringify(d));
   if (d && d.pts) linePts.set(n.id, d.pts);
   const k = d.from + '|' + d.to;
@@ -225,6 +224,7 @@ function beginBatch() {
     batchNodes = new Map();
     batchBoxes = new Map();
     batchFrames = new Map();
+    batchData = new Map();
   }
   batchDepth++;
 }
@@ -235,6 +235,7 @@ function endBatch() {
     batchNodes = null;
     batchBoxes = null;
     batchFrames = null;
+    batchData = null;
   }
 }
 async function getNodeCached(id) {
@@ -1393,9 +1394,9 @@ function collectLcaItems(lca) {
       if (!card && !lab && isOurs(c)) continue;
       if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
       if (!card && !lab && FRAME_TYPES.indexOf(c.type) === -1) continue;
-      const R = box(c);
-      if (!R) continue;
-      items.push({ id: c.id, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
+      const R = lab ? null : box(c);
+      if (!lab && !R) continue;
+      items.push({ id: c.id, node: lab ? c : null, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
     }
   };
   try { visit(lca, 0); } catch (e) { /* best effort */ }
@@ -1416,7 +1417,13 @@ function routeFrames(a, b, A, B, selfId) {
     const it = items[i];
     if (it.id === a.id || it.id === b.id) continue;
     if (it.isLabel && it.labelOwner === selfId) continue;
-    const R = it.R;
+    let R = it.R;
+    if (it.isLabel) {
+      // Read live bounding box for sibling labels so connectors drawn later in the same batch see updated label spots
+      const lb = alive(it.node) ? it.node.absoluteBoundingBox : null;
+      if (!lb) continue;
+      R = { x: lb.x, y: lb.y, w: lb.width, h: lb.height };
+    }
     if (R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
     if (it.isLabel) {
       out.push({ x: R.x, y: R.y, w: R.w, h: R.h, cost: LABEL_COST, clear: LABEL_CLEAR });
@@ -1625,7 +1632,7 @@ async function draw(v) {
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   linePts.set(v.id, newPts);
-  nodeDataCache.set(v.id, d);
+  if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
   // once more so it runs cleanly beside them.
   const before = pendingIds.size;
@@ -1661,7 +1668,7 @@ async function draw(v) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
   // Single consolidated writeData happens at the end of placeLabel (zero duplicate JSON.stringify / IPC)
-  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor, ptsChanged);
+  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor, prevPts);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -1718,7 +1725,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s, labelAnchor, ptsChanged) {
+async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
@@ -1743,15 +1750,16 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, ptsChanged) {
   // Rebuild when the label style changed (chip ↔ block) or the label predates styles.
   const want = s.labelStyle === 'block' ? 'block' : 'chip';
   const pts = d.pts && d.pts.length > 1 ? d.pts : null;
-  // A chip the user dragged: only detect manual drag when the connector path itself did NOT move
-  // (prevents misclassifying frame-drag redraws or live text growth as a manual label drag).
-  if (!ptsChanged && lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
+  // A chip the user dragged: project onto the PREVIOUS path (`prevPts`) so dragging a label and then
+  // moving a frame still preserves the manual drag position without misprojecting onto the new path.
+  const refPts = (prevPts && prevPts.length > 1) ? prevPts : pts;
+  if (lab && want === 'chip' && gpd(lab, 'style') === 'chip' && refPts && d.labelLast) {
     const c0 = centerOf(lab);
     if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 3) {
-      d.labelT = tOfPoint(pts, c0);
+      d.labelT = tOfPoint(refPts, c0);
       // Which side of the line it was dropped on: left / center / right
       // (above / center / below on horizontal lines). It stays on that side from now on.
-      const q = pointAtT(pts, d.labelT);
+      const q = pointAtT(refPts, d.labelT);
       const vert = q.dir && Math.abs(q.dir.y) > Math.abs(q.dir.x);
       const offN = vert ? c0.x - q.x : c0.y - q.y;
       const half = (vert ? lab.width : lab.height) / 2;
@@ -1940,7 +1948,7 @@ function anchorLabelGrowth(lab) {
       const cid = gpd(lab, LABEL_KEY);
       if (cid) {
         const nextCenter = centerOf(lab);
-        const cached = nodeDataCache.get(cid);
+        const cached = batchData ? batchData.get(cid) : null;
         if (cached) cached.labelLast = nextCenter;
         figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = nextCenter; writeData(v, d); } });
       }
@@ -2955,7 +2963,7 @@ async function handleMissing(v, d, a, b) {
 function removeConnector(v, d) {
   linePts.delete(v.id);
   d = d || readData(v);
-  nodeDataCache.delete(v.id);
+  if (batchData) batchData.delete(v.id);
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
@@ -3193,7 +3201,7 @@ function scanPage() {
     labs = page.findAll(n => gpd(n, LABEL_KEY) !== '');
   }
   connectorIds = new Set(cons.map(n => n.id));
-  nodeDataCache.clear();
+  if (batchData) batchData.clear();
   linePts.clear();
   cons.forEach(n => { const d = readData(n); if (d && d.pts) linePts.set(n.id, d.pts); });
   try { overlayIds = new Set(tagged(page, OVERLAY_KEY).map(n => n.id)); } catch (e) { overlayIds = new Set(); }
@@ -3221,7 +3229,7 @@ async function refreshAll(force) {
     await prefetchNodes(cids);
     for (const id of cids) {
       const v = await getNodeCached(id);
-      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (!alive(v)) { connectorIds.delete(id); if (batchData) batchData.delete(id); continue; }
       if (force) { if (await draw(v)) drawn++; }
     }
     // Clean up orphaned labels
@@ -3263,7 +3271,7 @@ async function refreshChanged(full = true) {
     const endIds = [];
     for (const id of activeIds) {
       const v = await getNodeCached(id);
-      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (!alive(v)) { connectorIds.delete(id); if (batchData) batchData.delete(id); continue; }
       const d = readData(v);
       if (!d) { connectorIds.delete(id); continue; }
       entries.push({ v, d });
@@ -3288,7 +3296,7 @@ async function refreshChanged(full = true) {
       }
     }
     if (checkAll) diamondIds.forEach(id => dias.add(id));
-    if (dias.size) await followDiamonds(dias);   // only diamonds whose own lines moved (or that moved / were deleted)
+    if (dias.size) { await followDiamonds(dias); if (batchBoxes) batchBoxes.clear(); }   // invalidate cached boxes after diamonds move
     for (const v of moved) {
       if (!alive(v)) continue;
       const d = readData(v); if (!d) continue;
@@ -3778,7 +3786,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '17';
+const ENGINE_VERSION = '18';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

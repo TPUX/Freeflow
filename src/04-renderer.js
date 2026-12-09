@@ -32,9 +32,9 @@ function collectLcaItems(lca) {
       if (!card && !lab && isOurs(c)) continue;
       if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
       if (!card && !lab && FRAME_TYPES.indexOf(c.type) === -1) continue;
-      const R = box(c);
-      if (!R) continue;
-      items.push({ id: c.id, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
+      const R = lab ? null : box(c);
+      if (!lab && !R) continue;
+      items.push({ id: c.id, node: lab ? c : null, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
     }
   };
   try { visit(lca, 0); } catch (e) { /* best effort */ }
@@ -55,7 +55,13 @@ function routeFrames(a, b, A, B, selfId) {
     const it = items[i];
     if (it.id === a.id || it.id === b.id) continue;
     if (it.isLabel && it.labelOwner === selfId) continue;
-    const R = it.R;
+    let R = it.R;
+    if (it.isLabel) {
+      // Read live bounding box for sibling labels so connectors drawn later in the same batch see updated label spots
+      const lb = alive(it.node) ? it.node.absoluteBoundingBox : null;
+      if (!lb) continue;
+      R = { x: lb.x, y: lb.y, w: lb.width, h: lb.height };
+    }
     if (R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
     if (it.isLabel) {
       out.push({ x: R.x, y: R.y, w: R.w, h: R.h, cost: LABEL_COST, clear: LABEL_CLEAR });
@@ -264,7 +270,7 @@ async function draw(v) {
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   linePts.set(v.id, newPts);
-  nodeDataCache.set(v.id, d);
+  if (batchData) batchData.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
   // once more so it runs cleanly beside them.
   const before = pendingIds.size;
@@ -300,7 +306,7 @@ async function draw(v) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
   // Single consolidated writeData happens at the end of placeLabel (zero duplicate JSON.stringify / IPC)
-  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor, ptsChanged);
+  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor, prevPts);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -357,7 +363,7 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s, labelAnchor, ptsChanged) {
+async function placeLabel(v, d, mid, dir, s, labelAnchor, prevPts) {
   const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
@@ -382,15 +388,16 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor, ptsChanged) {
   // Rebuild when the label style changed (chip ↔ block) or the label predates styles.
   const want = s.labelStyle === 'block' ? 'block' : 'chip';
   const pts = d.pts && d.pts.length > 1 ? d.pts : null;
-  // A chip the user dragged: only detect manual drag when the connector path itself did NOT move
-  // (prevents misclassifying frame-drag redraws or live text growth as a manual label drag).
-  if (!ptsChanged && lab && want === 'chip' && gpd(lab, 'style') === 'chip' && pts && d.labelLast) {
+  // A chip the user dragged: project onto the PREVIOUS path (`prevPts`) so dragging a label and then
+  // moving a frame still preserves the manual drag position without misprojecting onto the new path.
+  const refPts = (prevPts && prevPts.length > 1) ? prevPts : pts;
+  if (lab && want === 'chip' && gpd(lab, 'style') === 'chip' && refPts && d.labelLast) {
     const c0 = centerOf(lab);
     if (c0 && Math.hypot(c0.x - d.labelLast.x, c0.y - d.labelLast.y) > 3) {
-      d.labelT = tOfPoint(pts, c0);
+      d.labelT = tOfPoint(refPts, c0);
       // Which side of the line it was dropped on: left / center / right
       // (above / center / below on horizontal lines). It stays on that side from now on.
-      const q = pointAtT(pts, d.labelT);
+      const q = pointAtT(refPts, d.labelT);
       const vert = q.dir && Math.abs(q.dir.y) > Math.abs(q.dir.x);
       const offN = vert ? c0.x - q.x : c0.y - q.y;
       const half = (vert ? lab.width : lab.height) / 2;
@@ -579,7 +586,7 @@ function anchorLabelGrowth(lab) {
       const cid = gpd(lab, LABEL_KEY);
       if (cid) {
         const nextCenter = centerOf(lab);
-        const cached = nodeDataCache.get(cid);
+        const cached = batchData ? batchData.get(cid) : null;
         if (cached) cached.labelLast = nextCenter;
         figma.getNodeByIdAsync(cid).then(v => { const d = alive(v) ? readData(v) : null; if (d) { d.labelLast = nextCenter; writeData(v, d); } });
       }

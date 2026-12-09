@@ -58,12 +58,12 @@ let connectorIds = new Set();
 let labelIds = new Set();
 let overlayIds = new Set();
 let diamondBlockIds = new Set();
-let nodeDataCache = new Map(); // connector id → parsed pluginData JSON (zero repeat JSON.parse / IPC)
 const loadedFonts = new Set(); // "family|style" already loaded in this session
 let batchDepth = 0;
 let batchNodes = null;         // Map<id, node|null> valid for one refresh pass
 let batchBoxes = null;         // Map<id, box|null> valid for one refresh pass
 let batchFrames = null;        // Map<lcaId, Array<cachedFrame>> valid for one refresh pass
+let batchData = null;          // Map<connectorId, parsedData> valid for one refresh pass (zero stale reads after Undo)
 let endIndex = new Map();     // object id (an end, or a frame/section around an end) → connector ids
 let byEnd = new Map();        // end object id → connector ids (direct ends only)
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
@@ -99,18 +99,17 @@ function styleOf(s) { const o = {}; STYLE_KEYS.forEach(k => { o[k] = s[k]; }); r
 function alive(n) { return !!n && !n.removed; }
 function readData(n) {
   if (!n) return null;
-  const cached = nodeDataCache.get(n.id);
-  if (cached) return cached;
+  if (batchData && batchData.has(n.id)) return batchData.get(n.id);
   try {
     const raw = gpd(n, KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    nodeDataCache.set(n.id, parsed);
+    if (batchData) batchData.set(n.id, parsed);
     return parsed;
   } catch (e) { return null; }
 }
 function writeData(n, d) {
-  nodeDataCache.set(n.id, d);
+  if (batchData) batchData.set(n.id, d);
   spd(n, KEY, JSON.stringify(d));
   if (d && d.pts) linePts.set(n.id, d.pts);
   const k = d.from + '|' + d.to;
@@ -124,6 +123,7 @@ function beginBatch() {
     batchNodes = new Map();
     batchBoxes = new Map();
     batchFrames = new Map();
+    batchData = new Map();
   }
   batchDepth++;
 }
@@ -134,6 +134,7 @@ function endBatch() {
     batchNodes = null;
     batchBoxes = null;
     batchFrames = null;
+    batchData = null;
   }
 }
 async function getNodeCached(id) {

@@ -86,7 +86,7 @@ async function handleMissing(v, d, a, b) {
 function removeConnector(v, d) {
   linePts.delete(v.id);
   d = d || readData(v);
-  nodeDataCache.delete(v.id);
+  if (batchData) batchData.delete(v.id);
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
@@ -324,7 +324,7 @@ function scanPage() {
     labs = page.findAll(n => gpd(n, LABEL_KEY) !== '');
   }
   connectorIds = new Set(cons.map(n => n.id));
-  nodeDataCache.clear();
+  if (batchData) batchData.clear();
   linePts.clear();
   cons.forEach(n => { const d = readData(n); if (d && d.pts) linePts.set(n.id, d.pts); });
   try { overlayIds = new Set(tagged(page, OVERLAY_KEY).map(n => n.id)); } catch (e) { overlayIds = new Set(); }
@@ -352,7 +352,7 @@ async function refreshAll(force) {
     await prefetchNodes(cids);
     for (const id of cids) {
       const v = await getNodeCached(id);
-      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (!alive(v)) { connectorIds.delete(id); if (batchData) batchData.delete(id); continue; }
       if (force) { if (await draw(v)) drawn++; }
     }
     // Clean up orphaned labels
@@ -394,7 +394,7 @@ async function refreshChanged(full = true) {
     const endIds = [];
     for (const id of activeIds) {
       const v = await getNodeCached(id);
-      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (!alive(v)) { connectorIds.delete(id); if (batchData) batchData.delete(id); continue; }
       const d = readData(v);
       if (!d) { connectorIds.delete(id); continue; }
       entries.push({ v, d });
@@ -419,7 +419,7 @@ async function refreshChanged(full = true) {
       }
     }
     if (checkAll) diamondIds.forEach(id => dias.add(id));
-    if (dias.size) await followDiamonds(dias);   // only diamonds whose own lines moved (or that moved / were deleted)
+    if (dias.size) { await followDiamonds(dias); if (batchBoxes) batchBoxes.clear(); }   // invalidate cached boxes after diamonds move
     for (const v of moved) {
       if (!alive(v)) continue;
       const d = readData(v); if (!d) continue;
