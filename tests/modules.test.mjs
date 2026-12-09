@@ -779,3 +779,50 @@ test('endpoint lifecycle seam: deleting a known endpoint removes its connector w
   assert.deepEqual(removed, [[line, data]]);
   assert.equal(data.orphanSince, undefined);
 });
+
+test('ConnectorGeometry Seam: whole-object vertical drags preserve both split-Z routes and slide along their endpoint edges', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const startScreen = { x: 898, y: -1831, w: 307, h: 634 };
+  const middle = { x: 1639, y: -1859, w: 307, h: 634 };
+  const endScreen = { x: 2219, y: -1859, w: 307, h: 634 };
+  const style = { path: 'elbow', startSide: 'right', endSide: 'left', routing: 'direct', layerOrder: 'behind', radius: 8, width: 2 };
+  const cases = [
+    { A: { x: 969, y: -1754, w: 152, h: 77 }, B: middle, EB: middle, frameObstacles: [], slotBOff: 4, direction: 20 },
+    { A: { x: 969, y: -1630, w: 152, h: 77 }, B: { x: 2289, y: -1781, w: 35, h: 502 }, EB: endScreen, frameObstacles: [middle], direction: -20 }
+  ];
+  for (const { direction, ...fixture } of cases) {
+    const spec = { ...fixture, style, EA: startScreen };
+    const initial = ConnectorGeometry.computeLayout(spec);
+    assert.equal(initial.mainVerts.length, 4);
+    const [start, , , end] = initial.mainVerts;
+    const crosses = [{ x: start.x + 8, y: start.y + 26 }, { x: end.x - 8, y: start.y + 26 }];
+    const withCrossing = { ...spec, others: [crosses] };
+    const base = ConnectorGeometry.computeLayout(withCrossing);
+    assert.equal(base.network.vertices.length, 6);
+    const move = (plan, shift) => ConnectorGeometry.interpretManualEdit({
+      mainPts: plan.mainVerts, renderedVerts: plan.network.vertices, mainBox: plan.mainBox,
+      verticalOffset: plan.verticalOffset
+    }, {
+      curBox: { x: plan.minX, y: plan.minY + shift, w: plan.mainBox[2], h: plan.mainBox[3] },
+      curVerts: plan.network.vertices.map(p => ({ x: p.x, y: p.y + shift }))
+    });
+
+    const edit = move(base, direction);
+    assert.equal(edit.kind, 'slide');
+    const adjusted = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: edit.verticalOffset });
+    assert.equal(adjusted.verticalOffset, direction);
+    assert.equal(adjusted.mainVerts.length, 4);
+    assert.deepEqual(Array.from(adjusted.mainVerts, p => [p.x, p.y]),
+      Array.from(base.mainVerts, p => [p.x, p.y + direction]));
+    assert.deepEqual(adjusted.startSeg[1], adjusted.mainVerts[0]);
+    if (base.endSeg) assert.deepEqual(adjusted.endSeg[0], adjusted.mainVerts.at(-1));
+    assert.equal(adjusted.network.vertices.length, 6);
+    assert.equal(move(adjusted, -direction).verticalOffset, 0);
+
+    const clamped = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: move(base, 500).verticalOffset });
+    assert.equal(clamped.mainVerts[0].y, fixture.A.y + fixture.A.h);
+    assert.equal(clamped.mainVerts.length, 4);
+    const back = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: move(clamped, -8).verticalOffset });
+    assert.equal(back.mainVerts[0].y, fixture.A.y + fixture.A.h - 8);
+  }
+});

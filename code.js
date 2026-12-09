@@ -1868,11 +1868,41 @@ function verifyElbowContinuity(mainVerts, startSeg, endSeg) {
   return true;
 }
 
+function isHorizontalZ(pts) {
+  if (pts.length !== 4) return false;
+  const [a, b, c, d] = pts;
+  return a.y === b.y && b.x === c.x && c.y === d.y &&
+    (b.x - a.x) * (d.x - c.x) > 0 && Math.abs(c.y - b.y) > 1;
+}
+
+function slideHorizontalZ(g, offset, A, B, EA, EB, frames) {
+  if (!offset || !isHorizontalZ(g.verts)) return g;
+  const [a, pivot, , b] = g.verts;
+  const lo = Math.max(A.y - a.y, B.y - b.y);
+  const hi = Math.min(A.y + A.h - a.y, B.y + B.h - b.y);
+  if (lo > hi) return g;
+  const verticalOffset = Math.max(lo, Math.min(hi, offset));
+  const verts = g.verts.map(p => ({ x: p.x, y: p.y + verticalOffset }));
+
+  const start = EA ? pushToEdge(verts[0], SIDES[g.sides[0]], EA) : verts[0];
+  const end = EB ? pushToEdge(verts[3], SIDES[g.sides[1]], EB) : verts[3];
+  const left = Math.min(start.x, end.x) + 4;
+  const right = Math.max(start.x, end.x) - 4;
+  const stem = { x: pivot.x, y1: Math.min(verts[1].y, verts[2].y), y2: Math.max(verts[1].y, verts[2].y) };
+  if (left <= right) {
+    const x = nearestVisibleStemX(pivot.x, left, right, stem, frames);
+    verts[1].x = x;
+    verts[2].x = x;
+  }
+  const mid = polyMid(verts);
+  return { ...g, verts, mid: { x: mid.x, y: mid.y }, midDir: mid.dir, verticalOffset };
+}
+
 const ConnectorGeometry = {
   computeLayout(spec) {
-    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, endOffset, slotAOff, slotBOff, labelCost } = spec;
+    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, endOffset, verticalOffset, slotAOff, slotBOff, labelCost } = spec;
     const w = Math.max(0.5, Number(style.width) || 1);
-    const buildWith = (useBend, useEnd) => {
+    const buildWith = (useBend, useEnd, useVerticalOffset) => {
       const s = Object.assign({}, style);
       const sides0 = resolveSides(A, B, s, 0);
       s._o0 = Number(slotAOff) || 0;
@@ -1887,7 +1917,9 @@ const ConnectorGeometry = {
       const useAvoid = s.routing === 'avoid';
       s._directFrames = frameObstacles || [];
       s._bendOffset = (s.path === 'elbow' && useBend) ? useBend : null;
-      const g = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
+      const baseRoute = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
+      const g = s.path === 'elbow'
+        ? slideHorizontalZ(baseRoute, useVerticalOffset, A, B, EA, EB, s._directFrames) : baseRoute;
       const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
       const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
       const mainVerts = putMainInFront ? g.verts : tunnel.main;
@@ -1896,7 +1928,7 @@ const ConnectorGeometry = {
       return { g, s, putMainInFront, mainVerts, startSeg, endSeg };
     };
 
-    let res = buildWith(bendOffset, endOffset);
+    let res = buildWith(bendOffset, endOffset, verticalOffset);
     let fellBack = false;
     if (res.s.path === 'elbow' && !verifyElbowContinuity(res.mainVerts, res.startSeg, res.endSeg)) {
       res = buildWith(null, null);
@@ -1945,13 +1977,14 @@ const ConnectorGeometry = {
       mid: g.mid,
       midDir: g.midDir,
       bendOffset: g.bendOffset || null,
+      verticalOffset: g.verticalOffset || 0,
       endOffset: !fellBack && endOffset ? s._o3 - (Number(slotBOff) || 0) : 0,
       fellBack
     };
   },
 
   interpretManualEdit(prevData, liveEdit) {
-    const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset } = prevData || {};
+    const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset, verticalOffset } = prevData || {};
     const { curBox, curVerts, curSegs } = liveEdit || {};
     if (!Array.isArray(mainPts) || mainPts.length < 2 || !Array.isArray(mainBox) || !curBox) {
       return { kind: 'snap-back' };
@@ -1967,6 +2000,16 @@ const ConnectorGeometry = {
         Math.abs(p.x - refVerts[i].x) <= 1.2 && Math.abs(p.y - refVerts[i].y) <= 1.2
       );
       if (exactEcho) return { kind: 'none' };
+    }
+
+    const dy = curBox.y - expBox.y;
+    if (isHorizontalZ(mainPts) && Math.abs(dy) >= 2 &&
+        Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.w - expBox.w) <= 1 &&
+        Math.abs(curBox.h - expBox.h) <= 1 && curVerts?.length === refVerts.length &&
+        curVerts.every((p, i) => Math.abs(p.x - refVerts[i].x) <= 1 &&
+          Math.abs(p.y - refVerts[i].y - dy) <= 1)) {
+      const shift = Math.round(curVerts[0].y - refVerts[0].y);
+      return { kind: 'slide', verticalOffset: (verticalOffset || 0) + shift };
     }
 
     if (mainPts.length === 3) {
@@ -2209,6 +2252,7 @@ async function draw(v) {
     A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
     bendOffset: d.bendOffset || null,
     endOffset: d.endOffset || 0,
+    verticalOffset: d.verticalOffset || 0,
     slotAOff: slotA.off,
     slotBOff: slotB.off,
     labelCost: LABEL_COST
@@ -2217,6 +2261,8 @@ async function draw(v) {
   else delete d.bendOffset;
   if (plan.endOffset) d.endOffset = plan.endOffset;
   else delete d.endOffset;
+  if (plan.verticalOffset) d.verticalOffset = plan.verticalOffset;
+  else delete d.verticalOffset;
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);
@@ -4191,6 +4237,7 @@ async function nudgeSide(which, side) {
     d.style[key] = side;
     delete d.bendOffset;
     delete d.endOffset;
+    delete d.verticalOffset;
     writeData(c, d);
     await draw(c);
   }
@@ -4225,6 +4272,7 @@ async function restyleSelected(applyColor = false) {
     if (prevS.startSide !== nextS.startSide || prevS.endSide !== nextS.endSide || prevS.path !== nextS.path) {
       delete d.bendOffset;
       delete d.endOffset;
+      delete d.verticalOffset;
     }
     d.style = nextS;
     if (!applyColor) {
@@ -4259,6 +4307,7 @@ async function reverseSelected() {
     const t = d.from; d.from = d.to; d.to = t;
     delete d.bendOffset;
     delete d.endOffset;
+    delete d.verticalOffset;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
@@ -4424,6 +4473,7 @@ async function refreshChanged(full = true) {
           if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
+          else if (verdict.kind === 'slide') { d.verticalOffset = verdict.verticalOffset; writeData(v, d); }
         }
         // Always redraw through ConnectorGeometry so continuity invariants hold 100%
         await draw(v);

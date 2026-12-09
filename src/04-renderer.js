@@ -222,6 +222,7 @@ async function draw(v) {
     A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
     bendOffset: d.bendOffset || null,
     endOffset: d.endOffset || 0,
+    verticalOffset: d.verticalOffset || 0,
     slotAOff: slotA.off,
     slotBOff: slotB.off,
     labelCost: LABEL_COST
@@ -230,6 +231,8 @@ async function draw(v) {
   else delete d.bendOffset;
   if (plan.endOffset) d.endOffset = plan.endOffset;
   else delete d.endOffset;
+  if (plan.verticalOffset) d.verticalOffset = plan.verticalOffset;
+  else delete d.verticalOffset;
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);

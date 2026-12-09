@@ -240,6 +240,7 @@ async function nudgeSide(which, side) {
     d.style[key] = side;
     delete d.bendOffset;
     delete d.endOffset;
+    delete d.verticalOffset;
     writeData(c, d);
     await draw(c);
   }
@@ -274,6 +275,7 @@ async function restyleSelected(applyColor = false) {
     if (prevS.startSide !== nextS.startSide || prevS.endSide !== nextS.endSide || prevS.path !== nextS.path) {
       delete d.bendOffset;
       delete d.endOffset;
+      delete d.verticalOffset;
     }
     d.style = nextS;
     if (!applyColor) {
@@ -308,6 +310,7 @@ async function reverseSelected() {
     const t = d.from; d.from = d.to; d.to = t;
     delete d.bendOffset;
     delete d.endOffset;
+    delete d.verticalOffset;
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
@@ -473,6 +476,7 @@ async function refreshChanged(full = true) {
           if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
+          else if (verdict.kind === 'slide') { d.verticalOffset = verdict.verticalOffset; writeData(v, d); }
         }
         // Always redraw through ConnectorGeometry so continuity invariants hold 100%
         await draw(v);
