@@ -80,6 +80,7 @@ let pendingDiamonds = new Set();
 let orphanIds = new Set();    // lines waiting (hidden) for a lost end to come back
 let deletedEndpointConnectors = new Set();
 const overlayProjections = new Map(); // overlay ID → last projected geometry
+const translationLags = new Map();    // connector ID → how far Figma's drag position is ahead of our last render
 const GEOM_PROPS = new Set(['x', 'y', 'width', 'height', 'relativeTransform', 'rotation', 'parent', 'visible']);
 const VECTOR_EDIT_PROPS = new Set(['x', 'y', 'width', 'height', 'size', 'relativeTransform', 'rotation', 'vectorNetwork']);
 const restyledPages = new Set();
@@ -126,6 +127,15 @@ function writeData(n, d) {
     indexedEnds[n.id] = k; indexDirty = true;
     [d.from, d.to].forEach(e => { [endIndex, byEnd].forEach(m => { let st = m.get(e); if (!st) m.set(e, st = new Set()); st.add(n.id); }); });
   }
+}
+// Explicit route changes (side, path type, direction) discard every manual adjustment.
+function clearRouteAdjustments(d) {
+  delete d.bendOffset;
+  delete d.startOffset;
+  delete d.endOffset;
+  delete d.shift;
+  delete d.verticalOffset;
+  delete d.applied;
 }
 function beginBatch() {
   if (batchDepth === 0) {
@@ -333,6 +343,13 @@ function overlayProjection(node) {
 }
 
 const ConnectorRepository = {
+  translationLag(id) {
+    return translationLags.get(id) || null;
+  },
+  setTranslationLag(id, lag) {
+    if (lag && (Math.abs(lag.x) > 0.5 || Math.abs(lag.y) > 0.5)) translationLags.set(id, lag);
+    else translationLags.delete(id);
+  },
   recordOverlayProjection(node) {
     overlayProjections.set(node.id, overlayProjection(node));
   },
@@ -402,6 +419,7 @@ const ConnectorRepository = {
     } : null);
     connChildren.delete(connectorId);
     connectorIds.delete(connectorId);
+    translationLags.delete(connectorId);
     orphanIds.delete(connectorId);
     deletedEndpointConnectors.delete(connectorId);
     linePts.delete(connectorId);

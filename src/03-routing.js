@@ -1198,24 +1198,6 @@ function extractBendOffsetFromEdit(curSegs, expectedMainPts, prevBendOffset, cur
   };
 }
 
-// Pure helper: extract manual landing-edge offset (along target side `sb`) when dragging/resizing
-// a 3-point L-shape connector (which has no interior bend channel). Returns null for rigid moves.
-function extractLShapeEndOffset(curVerts, expectedMainPts, sb, prevEndOffset, curBox, expBox) {
-  if (!Array.isArray(curVerts) || curVerts.length < 3 || !Array.isArray(expectedMainPts) || expectedMainPts.length !== 3) {
-    return null;
-  }
-  if (curBox && expBox) {
-    const dw = Math.abs(curBox.w - expBox.w), dh = Math.abs(curBox.h - expBox.h);
-    if (dw <= 1 && dh <= 1) return null; // rigid translation -> snap back
-  }
-  const lastCur = curVerts[curVerts.length - 1];
-  const lastExp = expectedMainPts[2];
-  const vertSide = sb === 'left' || sb === 'right';
-  const delta = vertSide ? (lastCur.y - lastExp.y) : (lastCur.x - lastExp.x);
-  if (Math.abs(delta) < 2) return null;
-  return Math.round((Number(prevEndOffset) || 0) + delta);
-}
-
 // Pure helper: closest point on a polyline `pts` to point `P`.
 function nearestPointOnPolyline(pts, P) {
   if (!Array.isArray(pts) || pts.length < 2 || !P) return null;
@@ -1310,58 +1292,86 @@ function verifyElbowContinuity(mainVerts, startSeg, endSeg) {
   return true;
 }
 
-function isHorizontalZ(pts) {
-  if (pts.length !== 4) return false;
-  const [a, b, c, d] = pts;
-  return a.y === b.y && b.x === c.x && c.y === d.y &&
-    (b.x - a.x) * (d.x - c.x) > 0 && Math.abs(c.y - b.y) > 1;
-}
+const MIN_SHIFT_STUB = 4;
 
-function slideHorizontalZ(g, offset, A, B, EA, EB, frames) {
-  if (!offset || !isHorizontalZ(g.verts)) return g;
-  const [a, pivot, , b] = g.verts;
-  const lo = Math.max(A.y - a.y, B.y - b.y);
-  const hi = Math.min(A.y + A.h - a.y, B.y + B.h - b.y);
-  if (lo > hi) return g;
-  const verticalOffset = Math.max(lo, Math.min(hi, offset));
-  const verts = g.verts.map(p => ({ x: p.x, y: p.y + verticalOffset }));
-
-  const start = EA ? pushToEdge(verts[0], SIDES[g.sides[0]], EA) : verts[0];
-  const end = EB ? pushToEdge(verts[3], SIDES[g.sides[1]], EB) : verts[3];
-  const left = Math.min(start.x, end.x) + 4;
-  const right = Math.max(start.x, end.x) - 4;
-  const stem = { x: pivot.x, y1: Math.min(verts[1].y, verts[2].y), y2: Math.max(verts[1].y, verts[2].y) };
-  if (left <= right) {
-    const x = nearestVisibleStemX(pivot.x, left, right, stem, frames);
-    verts[1].x = x;
-    verts[2].x = x;
+// Whole-route move (the designer drags or nudges the line): every interior point follows
+// (dx, dy); each end only slides along its own edge, and the stub next to it stretches instead.
+// Each axis is limited to what both ends allow; whatever fits is kept.
+function applyRouteShift(g, shift, A, B, EA, EB, frames) {
+  const verts = g.verts;
+  const want = { x: Number(shift && shift.dx) || 0, y: Number(shift && shift.dy) || 0 };
+  if ((!want.x && !want.y) || !Array.isArray(verts) || verts.length < 2 || !g.sides) return { ...g, shift: null };
+  const n = verts.length - 1;
+  const range = { x: [-Infinity, Infinity], y: [-Infinity, Infinity] };
+  const limit = (axis, lo, hi) => {
+    range[axis][0] = Math.max(range[axis][0], lo);
+    range[axis][1] = Math.min(range[axis][1], hi);
+  };
+  const moves = { x: false, y: false };
+  const ends = [[0, 1, g.sides[0], A, EA], [n, n - 1, g.sides[1], B, EB]];
+  for (const [i, next, side, R, E] of ends) {
+    const d = SIDES[side];
+    if (!d || !R) return { ...g, shift: null };
+    const P = verts[i];
+    const along = d.x !== 0 ? 'y' : 'x', across = d.x !== 0 ? 'x' : 'y';
+    const lo = along === 'y' ? R.y - P.y : R.x - P.x;
+    limit(along, lo, lo + (along === 'y' ? R.h : R.w));
+    moves[along] = true;
+    if (n > 1) {
+      // The interior neighbour moves across while this end stays: keep the stub leaving its frame.
+      const exit = E ? pushToEdge(P, d, E) : P;
+      const bound = exit[across] + d[across] * MIN_SHIFT_STUB - verts[next][across];
+      if (d[across] > 0) limit(across, bound, Infinity);
+      else limit(across, -Infinity, bound);
+      moves[across] = true;
+    }
   }
-  const mid = polyMid(verts);
-  return { ...g, verts, mid: { x: mid.x, y: mid.y }, midDir: mid.dir, verticalOffset };
+  const fit = axis => {
+    const [lo, hi] = range[axis];
+    return moves[axis] && lo <= hi ? Math.max(lo, Math.min(hi, want[axis])) : 0;
+  };
+  let dx = fit('x');
+  const dy = fit('y');
+  // A single cross-screen stem never hides behind an intermediate screen.
+  if (n === 3 && verts[1].x === verts[2].x && dx) {
+    const stem = { x: verts[1].x + dx, y1: Math.min(verts[1].y, verts[2].y) + dy, y2: Math.max(verts[1].y, verts[2].y) + dy };
+    const x = nearestVisibleStemX(stem.x, verts[1].x + range.x[0], verts[1].x + range.x[1], stem, frames || []);
+    dx = x - verts[1].x;
+  }
+  if (!dx && !dy) return { ...g, shift: null };
+  const out = verts.map((p, k) => {
+    if (k > 0 && k < n) return { x: p.x + dx, y: p.y + dy };
+    const d = SIDES[g.sides[k === 0 ? 0 : 1]];
+    return d.x !== 0 ? { x: p.x, y: p.y + dy } : { x: p.x + dx, y: p.y };
+  });
+  const mid = polyMid(out);
+  return { ...g, verts: out, mid: { x: mid.x, y: mid.y }, midDir: mid.dir, shift: { dx, dy } };
 }
 
 const ConnectorGeometry = {
   computeLayout(spec) {
-    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, endOffset, verticalOffset, slotAOff, slotBOff, labelCost } = spec;
+    const { A, B, style, EA, EB, frameObstacles, others, nestedEnd, bendOffset, startOffset, endOffset, slotAOff, slotBOff, labelCost } = spec;
+    // `verticalOffset` is the earlier, vertical-only form of a route shift.
+    const shift = spec.shift || (spec.verticalOffset ? { dx: 0, dy: spec.verticalOffset } : null);
     const w = Math.max(0.5, Number(style.width) || 1);
-    const buildWith = (useBend, useEnd, useVerticalOffset) => {
+    const buildWith = (useBend, useEnd, useShift, useStart) => {
       const s = Object.assign({}, style);
       const sides0 = resolveSides(A, B, s, 0);
-      s._o0 = Number(slotAOff) || 0;
-      const extraEnd = Number(useEnd) || 0;
-      if (extraEnd) {
-        const vertEnd = sides0[1] === 'left' || sides0[1] === 'right';
-        const maxSpan = Math.max(0, (vertEnd ? B.h : B.w) / 2 - 16);
-        s._o3 = Math.max(-maxSpan, Math.min(maxSpan, (Number(slotBOff) || 0) + extraEnd));
-      } else {
-        s._o3 = Number(slotBOff) || 0;
-      }
+      // A manual end slide moves the anchor along its side, kept 16px inside the side's ends.
+      const slide = (slot, extra, side, R) => {
+        if (!extra) return Number(slot) || 0;
+        const vert = side === 'left' || side === 'right';
+        const maxSpan = Math.max(0, (vert ? R.h : R.w) / 2 - 16);
+        return Math.max(-maxSpan, Math.min(maxSpan, (Number(slot) || 0) + extra));
+      };
+      s._o0 = slide(slotAOff, Number(useStart) || 0, sides0[0], A);
+      s._o3 = slide(slotBOff, Number(useEnd) || 0, sides0[1], B);
       const useAvoid = s.routing === 'avoid';
       s._directFrames = frameObstacles || [];
       s._bendOffset = (s.path === 'elbow' && useBend) ? useBend : null;
       const baseRoute = route(A, B, s, EA, EB, (s.path === 'elbow' && useAvoid) ? frameObstacles : null, others);
       const g = s.path === 'elbow'
-        ? slideHorizontalZ(baseRoute, useVerticalOffset, A, B, EA, EB, s._directFrames) : baseRoute;
+        ? applyRouteShift(baseRoute, useShift, A, B, EA, EB, s._directFrames) : baseRoute;
       const tunnel = splitTunnelSegments(g.verts, g.sides, EA, EB, s.path);
       const putMainInFront = s.layerOrder === 'front' || tunnel.forceFront || (s.path !== 'elbow' && nestedEnd);
       const mainVerts = putMainInFront ? g.verts : tunnel.main;
@@ -1370,7 +1380,7 @@ const ConnectorGeometry = {
       return { g, s, putMainInFront, mainVerts, startSeg, endSeg };
     };
 
-    let res = buildWith(bendOffset, endOffset, verticalOffset);
+    let res = buildWith(bendOffset, endOffset, shift, startOffset);
     let fellBack = false;
     if (res.s.path === 'elbow' && !verifyElbowContinuity(res.mainVerts, res.startSeg, res.endSeg)) {
       res = buildWith(null, null);
@@ -1420,46 +1430,64 @@ const ConnectorGeometry = {
       mid: g.mid,
       midDir: g.midDir,
       bendOffset: g.bendOffset || null,
-      verticalOffset: g.verticalOffset || 0,
+      shift: g.shift || null,
+      startOffset: !fellBack && startOffset ? s._o0 - (Number(slotAOff) || 0) : 0,
       endOffset: !fellBack && endOffset ? s._o3 - (Number(slotBOff) || 0) : 0,
       fellBack
     };
   },
 
   interpretManualEdit(prevData, liveEdit) {
-    const { mainPts, renderedVerts, mainBox, sb, bendOffset, endOffset, verticalOffset } = prevData || {};
-    const { curBox, curVerts, curSegs, transformDistorted } = liveEdit || {};
+    const { mainPts, renderedVerts, mainBox, sa, sb } = prevData || {};
+    // Edits build on what the designer saw last (`applied`), not on a stored intent that did not fit.
+    const applied = (prevData && prevData.applied) || prevData || {};
+    const { bendOffset } = applied;
+    const half = v => Math.round(v * 2) / 2;
+    const baseShift = applied.shift || { dx: 0, dy: Number(applied.verticalOffset) || 0 };
+    const { curBox, curVerts, curSegs, transformDistorted, lag } = liveEdit || {};
     if (transformDistorted || !Array.isArray(mainPts) || mainPts.length < 2 || !Array.isArray(mainBox) || !curBox) {
       return { kind: 'snap-back' };
     }
     const expBox = { x: mainBox[0], y: mainBox[1], w: mainBox[2], h: mainBox[3] };
-    const boxUnchanged = Math.abs(curBox.x - expBox.x) <= 1 && Math.abs(curBox.y - expBox.y) <= 1 &&
-      Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
+    const sizeUnchanged = Math.abs(curBox.w - expBox.w) <= 1 && Math.abs(curBox.h - expBox.h) <= 1;
     const refVerts = (Array.isArray(renderedVerts) && renderedVerts.length >= 2) ? renderedVerts : mainPts;
+    const sameCount = Array.isArray(curVerts) && curVerts.length === refVerts.length;
 
-    // Exact geometric echo check against last committed renderedVerts (replaces blind 250ms timer drop)
-    if (boxUnchanged && Array.isArray(curVerts) && curVerts.length === refVerts.length) {
-      const exactEcho = curVerts.every((p, i) =>
-        Math.abs(p.x - refVerts[i].x) <= 1.2 && Math.abs(p.y - refVerts[i].y) <= 1.2
-      );
-      if (exactEcho) return { kind: 'none' };
+    // Exact geometric echo of our own last render
+    if (sizeUnchanged && sameCount && curVerts.every((p, i) =>
+      Math.abs(p.x - refVerts[i].x) <= 0.5 && Math.abs(p.y - refVerts[i].y) <= 0.5)) {
+      return { kind: 'none' };
     }
 
-    const dx = curBox.x - expBox.x;
-    const dy = curBox.y - expBox.y;
-    if (isHorizontalZ(mainPts) && Math.abs(dy) >= 2 &&
-        Math.abs(dx) < Math.abs(dy) && Math.abs(curBox.w - expBox.w) <= 1 &&
-        Math.abs(curBox.h - expBox.h) <= 1 && curVerts?.length === refVerts.length &&
-        curVerts.every((p, i) => Math.abs(p.x - refVerts[i].x - dx) <= 1 &&
-          Math.abs(p.y - refVerts[i].y - dy) <= 1)) {
-      const shift = Math.round(curVerts[0].y - refVerts[0].y);
-      return { kind: 'slide', verticalOffset: (verticalOffset || 0) + shift };
+    // Whole-route move (drag in any direction, arrow keys): every point moved by the same amount.
+    if (sizeUnchanged && sameCount) {
+      let dx = curVerts[0].x - refVerts[0].x, dy = curVerts[0].y - refVerts[0].y;
+      if (curVerts.every((p, i) => Math.abs(p.x - refVerts[i].x - dx) <= 1 && Math.abs(p.y - refVerts[i].y - dy) <= 1)) {
+        // Figma places a dragged layer at "gesture start + pointer delta". When our last redraw did not
+        // move the layer's origin as far (`lag`), Figma re-applies that part; a move nearer to Figma's
+        // own position continues that gesture, one nearer to our render starts a new one.
+        if (lag && Math.abs(dx - lag.x) < Math.abs(dx)) dx -= lag.x;
+        if (lag && Math.abs(dy - lag.y) < Math.abs(dy)) dy -= lag.y;
+        return { kind: 'shift', shift: { dx: half((baseShift.dx || 0) + dx), dy: half((baseShift.dy || 0) + dy) } };
+      }
     }
 
-    if (mainPts.length === 3) {
-      const nextEnd = extractLShapeEndOffset(curVerts, mainPts, sb, endOffset, curBox, expBox);
-      if (nextEnd !== null) return { kind: 'end', endOffset: nextEnd };
-    } else if (mainPts.length > 3) {
+    // Dragging an edge of the selection box (or one run in vector edit) moves the run on that edge:
+    // an end that moved along its own side slides there, and the neighbouring segment stretches.
+    if (sameCount) {
+      const along = (side, a, b) => !SIDES[side] ? 0 : (side === 'left' || side === 'right') ? b.y - a.y : b.x - a.x;
+      const ds = along(sa, refVerts[0], curVerts[0]);
+      const de = along(sb, refVerts[refVerts.length - 1], curVerts[curVerts.length - 1]);
+      if (Math.abs(ds) >= 0.5 || Math.abs(de) >= 0.5) {
+        return {
+          kind: 'ends',
+          startOffset: half((Number(applied.startOffset) || 0) + ds),
+          endOffset: half((Number(applied.endOffset) || 0) + de)
+        };
+      }
+    }
+
+    if (mainPts.length > 3) {
       const nextBend = extractBendOffsetFromEdit(curSegs, mainPts, bendOffset, curBox, expBox, curVerts, refVerts);
       if (nextBend) return { kind: 'bend', bendOffset: nextBend };
     }

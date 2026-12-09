@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, extractLShapeEndOffset, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor, ConnectorGeometry };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap, placeChipAvoidingCorners, applyBendOffset, extractBendOffsetFromEdit, nearestPointOnPolyline, computeCalloutLeader, computeDiamondLeaderAnchor, ConnectorGeometry };', ctx);
   return ctx.__exports;
 }
 
@@ -496,11 +496,12 @@ test('RoutingModule: extractBendOffsetFromEdit & applyBendOffset preserve manual
   assert.equal(clampedX[2].x, 1271); // >= p0.x (1255) + 16
 
   // 6. 3-point L-shape (Branch ◆ bottom -> Frame left) resized upward -> extracts manual endOffset along target edge
-  const { extractLShapeEndOffset } = loadRoutingModule();
+  const { ConnectorGeometry } = loadRoutingModule();
   const lExp = [{ x: 1285, y: -2370 }, { x: 1285, y: -1546 }, { x: 1639, y: -1546 }];
   const lCur = [{ x: 1285, y: -2370 }, { x: 1285, y: -1831 }, { x: 1639, y: -1831 }];
-  const endOff = extractLShapeEndOffset(lCur, lExp, 'left', 0, { x: 1285, y: -2370, w: 354, h: 539 }, { x: 1285, y: -2370, w: 354, h: 824 });
-  assert.equal(endOff, -285);
+  const lEdit = ConnectorGeometry.interpretManualEdit({ mainPts: lExp, mainBox: [1285, -2370, 354, 824], sa: 'bottom', sb: 'left' },
+    { curBox: { x: 1285, y: -2370, w: 354, h: 539 }, curVerts: lCur });
+  assert.deepEqual({ kind: lEdit.kind, startOffset: lEdit.startOffset, endOffset: lEdit.endOffset }, { kind: 'ends', startOffset: 0, endOffset: -285 });
 });
 
 test('RoutingModule: computeCalloutLeader spawns only beyond 20px Gestalt proximity threshold', () => {
@@ -604,10 +605,10 @@ test('ConnectorGeometry Seam: enforces 0px split-Z continuity invariant across n
     curVerts: [{ x: 100, y: 0 }, { x: 100, y: 300 }, { x: 400, y: 300 }],
     curSegs: []
   });
-  assert.deepEqual({ kind: vEnd.kind, endOffset: vEnd.endOffset }, { kind: 'end', endOffset: -200 });
+  assert.deepEqual({ kind: vEnd.kind, endOffset: vEnd.endOffset }, { kind: 'ends', endOffset: -200 });
 
   // 4. CAD-gap split orange line (6 rendered vertices, 4 logical mainPts):
-  //    (a) exact echo -> 'none', (b) rigid move -> 'snap-back', (c) dragging 49px lower half -> 'bend'
+  //    (a) exact echo -> 'none', (b) rigid move -> 'shift', (c) dragging 49px lower half -> 'bend'
   const orangeRendered = [
     { x: 1205, y: -1715 }, { x: 1422, y: -1715 }, { x: 1422, y: -1595 },
     { x: 1422, y: -1587 }, { x: 1422, y: -1538 }, { x: 1639, y: -1538 }
@@ -621,11 +622,12 @@ test('ConnectorGeometry Seam: enforces 0px split-Z continuity invariant across n
   const orangeBox = { x: 1205, y: -1715, w: 434, h: 178 };
   // (a) exact echo -> none
   assert.equal(ConnectorGeometry.interpretManualEdit(orangeData, { curBox: orangeBox, curVerts: orangeRendered, curSegs: [] }).kind, 'none');
-  // (b) rigid translation -> snap-back (never mistaken for bend)
+  // (b) rigid translation -> whole-route shift (never mistaken for bend)
   const movedOrange = orangeRendered.map(p => ({ x: p.x + 40, y: p.y + 20 }));
-  assert.equal(ConnectorGeometry.interpretManualEdit(orangeData, {
+  const vMoved = ConnectorGeometry.interpretManualEdit(orangeData, {
     curBox: { x: 1245, y: -1695, w: 434, h: 178 }, curVerts: movedOrange, curSegs: []
-  }).kind, 'snap-back');
+  });
+  assert.deepEqual({ kind: vMoved.kind, ...vMoved.shift }, { kind: 'shift', dx: 40, dy: 20 });
   // (c) dragging only the 49px lower sub-segment (indices 3 & 4) right by +28px -> extracts dx=+28!
   const draggedLower = orangeRendered.map((p, i) => (i === 3 || i === 4) ? { x: p.x + 28, y: p.y } : p);
   const vOrange = ConnectorGeometry.interpretManualEdit(orangeData, {
@@ -694,7 +696,7 @@ test('ConnectorRepository Seam: keeps overlay/leader/echo registries and cleanup
   assert.deepEqual(removed.sort(), ['lab-1', 'ld-1', 'ov-e', 'ov-s']);
 });
 
-test('ConnectorGeometry Seam: a two-point render echo leaves the vector untouched', () => {
+test('ConnectorGeometry Seam: a two-point render echo leaves the vector untouched, a real move becomes a shift', () => {
   const { ConnectorGeometry } = loadRoutingModule();
   const verts = [{ x: 335, y: 413 }, { x: 655, y: 413 }];
   const data = { mainPts: verts, renderedVerts: verts, mainBox: [335, 413, 320, 0] };
@@ -702,7 +704,7 @@ test('ConnectorGeometry Seam: a two-point render echo leaves the vector untouche
   assert.equal(ConnectorGeometry.interpretManualEdit(data, live).kind, 'none');
   assert.equal(ConnectorGeometry.interpretManualEdit(data, {
     ...live, curBox: { ...live.curBox, x: 345 }, curVerts: verts.map(p => ({ ...p, x: p.x + 10 }))
-  }).kind, 'snap-back');
+  }).kind, 'shift');
 });
 
 test('ConnectorGeometry Seam: a cross-screen channel stays visible and reports its applied offset', () => {
@@ -801,47 +803,46 @@ test('ConnectorGeometry Seam: whole-object vertical drags preserve both split-Z 
     assert.equal(base.network.vertices.length, 6);
     const move = (plan, shift) => ConnectorGeometry.interpretManualEdit({
       mainPts: plan.mainVerts, renderedVerts: plan.network.vertices, mainBox: plan.mainBox,
-      verticalOffset: plan.verticalOffset
+      applied: { shift: plan.shift }
     }, {
       curBox: { x: plan.minX, y: plan.minY + shift, w: plan.mainBox[2], h: plan.mainBox[3] },
       curVerts: plan.network.vertices.map(p => ({ x: p.x, y: p.y + shift }))
     });
 
     const edit = move(base, direction);
-    assert.equal(edit.kind, 'slide');
-    const adjusted = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: edit.verticalOffset });
-    assert.equal(adjusted.verticalOffset, direction);
+    assert.equal(edit.kind, 'shift');
+    const adjusted = ConnectorGeometry.computeLayout({ ...withCrossing, shift: edit.shift });
+    assert.deepEqual({ ...adjusted.shift }, { dx: 0, dy: direction });
     assert.equal(adjusted.mainVerts.length, 4);
     assert.deepEqual(Array.from(adjusted.mainVerts, p => [p.x, p.y]),
       Array.from(base.mainVerts, p => [p.x, p.y + direction]));
     assert.deepEqual(adjusted.startSeg[1], adjusted.mainVerts[0]);
     if (base.endSeg) assert.deepEqual(adjusted.endSeg[0], adjusted.mainVerts.at(-1));
     assert.equal(adjusted.network.vertices.length, 6);
-    assert.equal(move(adjusted, -direction).verticalOffset, 0);
+    assert.deepEqual({ ...move(adjusted, -direction).shift }, { dx: 0, dy: 0 });
 
-    const clamped = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: move(base, 500).verticalOffset });
+    const clamped = ConnectorGeometry.computeLayout({ ...withCrossing, shift: move(base, 500).shift });
     assert.equal(clamped.mainVerts[0].y, fixture.A.y + fixture.A.h);
     assert.equal(clamped.mainVerts.length, 4);
-    const back = ConnectorGeometry.computeLayout({ ...withCrossing, verticalOffset: move(clamped, -8).verticalOffset });
+    // Reversing from the limit responds at once: edits build on what was applied, not the overshoot.
+    const back = ConnectorGeometry.computeLayout({ ...withCrossing, shift: move(clamped, -8).shift });
     assert.equal(back.mainVerts[0].y, fixture.A.y + fixture.A.h - 8);
   }
 });
 
-test('ConnectorGeometry Seam: mostly vertical drags tolerate pointer drift and reflected vectors must rebuild', () => {
+test('ConnectorGeometry Seam: diagonal drags keep both components and reflected vectors must rebuild', () => {
   const { ConnectorGeometry } = loadRoutingModule();
   const mainPts = [{ x: 1205, y: -1715 }, { x: 1317, y: -1715 }, { x: 1317, y: -1538 }, { x: 1639, y: -1538 }];
   const previous = { mainPts, renderedVerts: mainPts, mainBox: [1205, -1715, 434, 178] };
   const curBox = { x: 1219, y: -1673, w: 434, h: 177.5 };
   const curVerts = mainPts.map(p => ({ x: p.x + 14, y: p.y + 42 }));
   const edit = ConnectorGeometry.interpretManualEdit(previous, { curBox, curVerts });
-  assert.equal(edit.kind, 'slide');
-  assert.equal(edit.verticalOffset, 42);
+  assert.deepEqual({ kind: edit.kind, ...edit.shift }, { kind: 'shift', dx: 14, dy: 42 });
   const shortMove = ConnectorGeometry.interpretManualEdit(previous, {
     curBox: { ...curBox, x: 1218, y: -1691 },
     curVerts: mainPts.map(p => ({ x: p.x + 13, y: p.y + 24 }))
   });
-  assert.equal(shortMove.kind, 'slide');
-  assert.equal(shortMove.verticalOffset, 24);
+  assert.deepEqual({ kind: shortMove.kind, ...shortMove.shift }, { kind: 'shift', dx: 13, dy: 24 });
   const unchanged = { x: 1205, y: -1715, w: 434, h: 178 };
   assert.equal(ConnectorGeometry.interpretManualEdit(previous, {
     curBox: unchanged, curVerts: mainPts, transformDistorted: true
@@ -877,4 +878,115 @@ test('ConnectorGeometry Seam: a manual landing slide does not change the slot of
   assert.equal(slid.endOffset, -271);
   assert.equal(slid.o3, -4);
   assert.equal(slid.o0, 0);
+});
+
+test('ConnectorGeometry Seam: a whole-route move keeps whatever fits for every route shape', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const style = (startSide, endSide) => ({ path: 'elbow', startSide, endSide, width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' });
+  const A = { x: 0, y: 0, w: 100, h: 100 };
+  const pts = (spec, shift) => {
+    const plan = ConnectorGeometry.computeLayout({ ...spec, frameObstacles: [], others: [], shift });
+    return { verts: Array.from(plan.mainVerts, p => [p.x, p.y]), shift: plan.shift && { ...plan.shift } };
+  };
+  const diagonal = { dx: 15, dy: -25 };
+  const cases = [
+    // Horizontal Z: the stem takes dx, the run height takes dy, both ends slide along their sides.
+    { name: 'horizontal Z', spec: { A, B: { x: 400, y: 150, w: 100, h: 100 }, style: style('right', 'left') },
+      moved: [[100, 25], [265, 25], [265, 175], [400, 175]], applied: diagonal },
+    // Vertical Z (stacked screens) mirrors it.
+    { name: 'vertical Z', spec: { A, B: { x: 150, y: 400, w: 100, h: 100 }, style: style('bottom', 'top') },
+      moved: [[65, 100], [65, 225], [215, 225], [215, 400]], applied: diagonal },
+    // L: the start slides along its right side, the landing point along the top side.
+    { name: 'L', spec: { A, B: { x: 300, y: 250, w: 100, h: 100 }, style: style('right', 'top') },
+      moved: [[100, 25], [365, 25], [365, 250]], applied: diagonal },
+    // Straight: only the part across the line fits.
+    { name: 'straight', spec: { A, B: { x: 400, y: 0, w: 100, h: 100 }, style: style('right', 'left') },
+      moved: [[100, 25], [400, 25]], applied: { dx: 0, dy: -25 } },
+    // U detour: the channel can only rise until its stubs reach their 4px minimum.
+    { name: 'U detour', spec: { A, B: { x: 400, y: 0, w: 100, h: 100 }, style: style('bottom', 'bottom') },
+      moved: [[65, 100], [65, 104], [465, 104], [465, 100]], applied: { dx: 15, dy: -12 } }
+  ];
+  for (const { name, spec, moved, applied } of cases) {
+    const got = pts(spec, diagonal);
+    assert.deepEqual(got.verts, moved, name);
+    assert.deepEqual(got.shift, applied, name);
+  }
+  // Each end stops at the end of its side; the rest of the route keeps its shape.
+  const hZ = cases[0].spec;
+  assert.deepEqual(pts(hZ, { dx: 0, dy: 500 }), { verts: [[100, 100], [250, 100], [250, 250], [400, 250]], shift: { dx: 0, dy: 50 } });
+  // The earlier vertical-only adjustment still reads as a shift.
+  assert.deepEqual(Array.from(ConnectorGeometry.computeLayout({ ...hZ, frameObstacles: [], others: [], verticalOffset: 20 }).mainVerts, p => [p.x, p.y]),
+    [[100, 70], [250, 70], [250, 220], [400, 220]]);
+});
+
+test('ConnectorGeometry Seam: only rotation or mirroring snaps back; a 1px nudge is a move', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const mainPts = [{ x: 100, y: 50 }, { x: 250, y: 50 }, { x: 250, y: 200 }, { x: 400, y: 200 }];
+  const data = { mainPts, renderedVerts: mainPts, mainBox: [100, 50, 300, 150], applied: { shift: { dx: 5, dy: 0 } } };
+  const nudged = ConnectorGeometry.interpretManualEdit(data, {
+    curBox: { x: 100, y: 51, w: 300, h: 150 }, curVerts: mainPts.map(p => ({ x: p.x, y: p.y + 1 }))
+  });
+  // Builds on the applied shift, so repeated nudges accumulate.
+  assert.deepEqual({ kind: nudged.kind, ...nudged.shift }, { kind: 'shift', dx: 5, dy: 1 });
+  assert.equal(ConnectorGeometry.interpretManualEdit(data, {
+    curBox: { x: 100, y: 50, w: 300, h: 150 }, curVerts: mainPts, transformDistorted: true
+  }).kind, 'snap-back');
+});
+
+test('ConnectorGeometry Seam: dragging the top or bottom edge of a Z moves only the run on that edge', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const spec = {
+    A: { x: 0, y: 0, w: 100, h: 100 }, B: { x: 400, y: 150, w: 100, h: 100 },
+    style: { path: 'elbow', startSide: 'right', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' },
+    frameObstacles: [], others: []
+  };
+  const base = ConnectorGeometry.computeLayout(spec);
+  const verts = Array.from(base.mainVerts, p => ({ x: p.x, y: p.y }));
+  const data = { mainPts: verts, renderedVerts: verts, mainBox: base.mainBox, sa: 'right', sb: 'left' };
+  // Figma's edge resize: points on the dragged top edge move, points on the bottom edge stay.
+  const topDown = ConnectorGeometry.interpretManualEdit(data, {
+    curBox: { x: 100, y: 70, w: 300, h: 130 }, curVerts: verts.map(p => ({ x: p.x, y: p.y === 50 ? 70 : p.y }))
+  });
+  assert.deepEqual({ kind: topDown.kind, s: topDown.startOffset, e: topDown.endOffset }, { kind: 'ends', s: 20, e: 0 });
+  const moved = ConnectorGeometry.computeLayout({ ...spec, startOffset: topDown.startOffset, endOffset: topDown.endOffset });
+  assert.deepEqual(Array.from(moved.mainVerts, p => [p.x, p.y]), [[100, 70], [250, 70], [250, 200], [400, 200]]);
+  const bottomUp = ConnectorGeometry.interpretManualEdit(data, {
+    curBox: { x: 100, y: 50, w: 300, h: 120 }, curVerts: verts.map(p => ({ x: p.x, y: p.y === 200 ? 170 : p.y }))
+  });
+  assert.deepEqual({ kind: bottomUp.kind, s: bottomUp.startOffset, e: bottomUp.endOffset }, { kind: 'ends', s: 0, e: -30 });
+  // The anchor stays 16px inside its side.
+  const far = ConnectorGeometry.computeLayout({ ...spec, startOffset: 500 });
+  assert.deepEqual([far.mainVerts[0].x, far.mainVerts[0].y, far.startOffset], [100, 84, 34]);
+});
+
+test('ConnectorGeometry Seam: a live whole-route drag follows the pointer although Figma re-applies its drag offset', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const spec = {
+    A: { x: 0, y: 0, w: 100, h: 100 }, B: { x: 400, y: 150, w: 100, h: 100 },
+    style: { path: 'elbow', startSide: 'right', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' },
+    frameObstacles: [], others: []
+  };
+  const layout = shift => ConnectorGeometry.computeLayout({ ...spec, shift });
+  const pts = plan => Array.from(plan.mainVerts, p => ({ x: p.x, y: p.y }));
+  // Figma moves the layer to "origin at gesture start + pointer delta", carrying whatever we drew.
+  let plan = layout(null), applied = null, lag = null;
+  const gestureStart = { x: plan.mainBox[0], y: plan.mainBox[1] };
+  const figmaDrag = (pointer, from = gestureStart) => {
+    const box = { x: from.x + pointer, y: from.y, w: plan.mainBox[2], h: plan.mainBox[3] };
+    const offset = box.x - plan.mainBox[0];
+    const edit = ConnectorGeometry.interpretManualEdit(
+      { mainPts: pts(plan), renderedVerts: pts(plan), mainBox: plan.mainBox, sa: 'right', sb: 'left', applied: { shift: applied } },
+      { curBox: box, curVerts: pts(plan).map(p => ({ x: p.x + offset, y: p.y })), lag });
+    assert.equal(edit.kind, 'shift');
+    plan = layout(edit.shift);
+    applied = plan.shift;
+    lag = { x: box.x - plan.mainBox[0], y: box.y - plan.mainBox[1] };
+  };
+  // Dragging right only moves the stem, so the layer's origin stays put after each redraw.
+  figmaDrag(20);
+  figmaDrag(30);
+  assert.deepEqual({ ...applied }, { dx: 30, dy: 0 });   // not 50: the 20 already applied is not counted twice
+  // A new gesture starts from what we drew last.
+  figmaDrag(5, { x: plan.mainBox[0], y: plan.mainBox[1] });
+  assert.deepEqual({ ...applied }, { dx: 35, dy: 0 });
 });

@@ -197,7 +197,7 @@ async function projectPlanToVector(v, plan, s, w) {
   setPaints(v, 'strokes', [{ type: 'SOLID', color: hexToRgb(s.color) }]);
   setNum(v, 'strokeWeight', w);
   setDash(v, s.dashed ? DASH.slice() : []);
-  return vertices.map(vt => ({ x: Math.round(minX + vt.x), y: Math.round(minY + vt.y) }));
+  return vertices.map(vt => ({ x: Math.round((minX + vt.x) * 100) / 100, y: Math.round((minY + vt.y) * 100) / 100 }));
 }
 
 // ---------- drawing ----------
@@ -229,18 +229,21 @@ async function draw(v) {
   const plan = ConnectorGeometry.computeLayout({
     A, B, style: s, EA, EB, frameObstacles, others, nestedEnd,
     bendOffset: d.bendOffset || null,
+    startOffset: d.startOffset || 0,
     endOffset: d.endOffset || 0,
+    shift: d.shift || null,
     verticalOffset: d.verticalOffset || 0,
     slotAOff: slotA.off,
     slotBOff: slotB.off,
     labelCost: LABEL_COST
   });
-  if (plan.bendOffset && (plan.bendOffset.dx || plan.bendOffset.dy)) d.bendOffset = plan.bendOffset;
-  else delete d.bendOffset;
-  if (plan.endOffset) d.endOffset = plan.endOffset;
-  else delete d.endOffset;
-  if (plan.verticalOffset) d.verticalOffset = plan.verticalOffset;
-  else delete d.verticalOffset;
+  // The designer's adjustments stay as they set them; `applied` records what fits right now.
+  d.applied = {
+    bendOffset: plan.bendOffset && (plan.bendOffset.dx || plan.bendOffset.dy) ? plan.bendOffset : null,
+    startOffset: plan.startOffset || 0,
+    endOffset: plan.endOffset || 0,
+    shift: plan.shift
+  };
 
   // 2. Project plan onto main VectorNode + front-layer split-Z overlays
   const w = Math.max(0.5, Number(s.width) || 1);

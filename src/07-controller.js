@@ -238,9 +238,7 @@ async function nudgeSide(which, side) {
     const d = readData(c); if (!d) continue;
     d.style = Object.assign({}, d.style);
     d.style[key] = side;
-    delete d.bendOffset;
-    delete d.endOffset;
-    delete d.verticalOffset;
+    clearRouteAdjustments(d);
     writeData(c, d);
     await draw(c);
   }
@@ -273,9 +271,7 @@ async function restyleSelected(applyColor = false) {
     const keepColor = prevS.color;
     const nextS = Object.assign(styleOf(settings), { labelStyle: keep || 'chip' });
     if (prevS.startSide !== nextS.startSide || prevS.endSide !== nextS.endSide || prevS.path !== nextS.path) {
-      delete d.bendOffset;
-      delete d.endOffset;
-      delete d.verticalOffset;
+      clearRouteAdjustments(d);
     }
     d.style = nextS;
     if (!applyColor) {
@@ -308,9 +304,7 @@ async function reverseSelected() {
   for (const c of cons) {
     const d = readData(c); if (!d) continue;
     const t = d.from; d.from = d.to; d.to = t;
-    delete d.bendOffset;
-    delete d.endOffset;
-    delete d.verticalOffset;
+    clearRouteAdjustments(d);
     const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b)) c.name = formatConnectorName(a, b);
     writeData(c, d);
@@ -460,6 +454,8 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
+        let editKeys = [];
+        let movedTo = null;
         if (isManual && v.type === 'VECTOR') {
           const [[xx, xy, x], [yx, yy, y]] = v.absoluteTransform;
           const curBox = { x, y, w: v.width, h: v.height };
@@ -470,14 +466,27 @@ async function refreshChanged(full = true) {
           }));
           const curSegs = network.segments.map(s => [curVerts[s.start], curVerts[s.end]]);
           const transformDistorted = hasVectorTransformDistortion(v);
-          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted });
+          const lag = ConnectorRepository.translationLag(id);
+          const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted, lag });
+          movedTo = verdict.kind === 'shift' ? curBox : null;
           if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
+          editKeys = { bend: ['bendOffset'], ends: ['startOffset', 'endOffset'], shift: ['shift'] }[verdict.kind] || [];
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
-          else if (verdict.kind === 'end') { d.endOffset = verdict.endOffset; writeData(v, d); }
-          else if (verdict.kind === 'slide') { d.verticalOffset = verdict.verticalOffset; writeData(v, d); }
+          else if (verdict.kind === 'ends') { d.startOffset = verdict.startOffset; d.endOffset = verdict.endOffset; writeData(v, d); }
+          else if (verdict.kind === 'shift') { d.shift = verdict.shift; delete d.verticalOffset; writeData(v, d); }
         }
         // Always redraw through ConnectorGeometry so continuity invariants hold 100%
         await draw(v);
+        // A direct edit keeps what the designer saw: the part that did not fit is not remembered.
+        const nd = editKeys.length ? readData(v) : null;
+        if (isManual) {
+          const box = nd && nd.mainBox;
+          ConnectorRepository.setTranslationLag(id, movedTo && box ? { x: movedTo.x - box[0], y: movedTo.y - box[1] } : null);
+        }
+        if (nd) {
+          editKeys.forEach(k => { const shown = nd.applied ? nd.applied[k] : null; if (shown) nd[k] = shown; else delete nd[k]; });
+          writeData(v, nd);
+        }
       }
     }
 
