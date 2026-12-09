@@ -136,41 +136,89 @@ function countHorizInCorridor(targetY, x1, x2, others) {
   return count;
 }
 
+// Cached AABB for a polyline array (computed once per polyline, reused across all peer checks)
+function getPtsBox(pts) {
+  if (!pts || !pts.length) return null;
+  if (pts._bb) return pts._bb;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+  }
+  const bb = { minX, maxX, minY, maxY };
+  pts._bb = bb;
+  return bb;
+}
+
 // Pick a visible X for the vertical bend (never hidden under a middle frame) with gap-aware dynamic pitch.
 function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
   let lo = Math.min(p0.x, p3.x) + 16, hi = Math.max(p0.x, p3.x) - 16;
   let mx = (p0.x + p3.x) / 2;
+  const xMin = Math.min(p0.x, p3.x), xMax = Math.max(p0.x, p3.x);
   const yLo = Math.min(p0.y, p3.y), yHi = Math.max(p0.y, p3.y);
-  const blockers = (midFrames || []).filter(F =>
-    F && F.w > 0 && F.h > 0 &&
-    F.x + F.w > Math.min(p0.x, p3.x) + 4 && F.x < Math.max(p0.x, p3.x) - 4 &&
-    F.y < yHi + 8 && F.y + F.h > yLo - 8
-  );
-  if (blockers.length) {
-    const insideBlocker = blockers.some(F => mx >= F.x - 8 && mx <= F.x + F.w + 8);
-    if (insideBlocker) {
+  let firstBlocker = null;
+  let insideBlocker = false;
+  if (midFrames && midFrames.length) {
+    for (let i = 0; i < midFrames.length; i++) {
+      const F = midFrames[i];
+      if (!F || F.w <= 0 || F.h <= 0) continue;
+      if (F.x + F.w <= xMin + 4 || F.x >= xMax - 4 || F.y >= yHi + 8 || F.y + F.h <= yLo - 8) continue;
+      if (mx >= F.x - 8 && mx <= F.x + F.w + 8) insideBlocker = true;
+      if (!firstBlocker || (da.x > 0 ? F.x < firstBlocker.x : (F.x + F.w) > (firstBlocker.x + firstBlocker.w))) {
+        firstBlocker = F;
+      }
+    }
+    if (insideBlocker && firstBlocker) {
       if (da.x > 0) {
-        const first = blockers.slice().sort((a, b) => a.x - b.x)[0];
-        if (first.x > p0.x + 20) { lo = p0.x + 16; hi = first.x - 16; mx = (p0.x + first.x) / 2; }
+        if (firstBlocker.x > p0.x + 20) { lo = p0.x + 16; hi = firstBlocker.x - 16; mx = (p0.x + firstBlocker.x) / 2; }
       } else {
-        const first = blockers.slice().sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
-        if (first.x + first.w < p0.x - 20) { lo = first.x + first.w + 16; hi = p0.x - 16; mx = (first.x + first.w + p0.x) / 2; }
+        if (firstBlocker.x + firstBlocker.w < p0.x - 20) { lo = firstBlocker.x + firstBlocker.w + 16; hi = p0.x - 16; mx = (firstBlocker.x + firstBlocker.w + p0.x) / 2; }
       }
     }
   }
+  if (!others || !others.length) return mx;
+
+  // Single-pass extraction of local vertical segments inside [lo - 32, hi + 32] overlapping [yLo, yHi]
+  const scanLo = lo - 32, scanHi = hi + 32;
+  const gapLo = lo - 16, gapHi = hi + 16;
+  const localV = [];
+  let vCount = 0;
+  for (let o = 0; o < others.length; o++) {
+    const pts = others[o];
+    if (!pts || pts.length < 2) continue;
+    const bb = getPtsBox(pts);
+    if (bb.maxX < scanLo || bb.minX > scanHi || bb.maxY <= yLo + 2 || bb.minY >= yHi - 2) continue;
+    let countedLine = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.x - b.x) > 1) continue;
+      const vx = a.x;
+      if (vx < scanLo || vx > scanHi) continue;
+      const sy1 = a.y < b.y ? a.y : b.y;
+      const sy2 = a.y < b.y ? b.y : a.y;
+      if ((yLo > sy1 ? yLo : sy1) < (yHi < sy2 ? yHi : sy2) - 2) {
+        localV.push(vx);
+        if (!countedLine && vx >= gapLo && vx <= gapHi) { vCount++; countedLine = true; }
+      }
+    }
+  }
+  if (!localV.length) return mx;
+
   const gapW = Math.max(0, hi - lo);
-  const vCount = countVertInGap(lo - 16, hi + 16, p0.y, p3.y, others);
   const pitch = computeVerticalStemPitch(gapW, vCount, strokeWidth);
   const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
   const candTol = Math.max(8, Math.floor(pitch * 0.75));
-  if (hasVertOverlap(mx, p0.y, p3.y, others, strictTol)) {
+  const hitsLocal = (x, tol) => {
+    for (let i = 0; i < localV.length; i++) if (Math.abs(localV[i] - x) < tol) return true;
+    return false;
+  };
+  if (hitsLocal(mx, strictTol)) {
     for (let k = 1; k <= 6; k++) {
-      for (const sign of [1, -1]) {
-        const cand = mx + sign * k * pitch;
-        if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others, candTol)) {
-          return cand;
-        }
-      }
+      const c1 = mx + k * pitch;
+      if (c1 >= lo && c1 <= hi && !hitsLocal(c1, candTol)) return c1;
+      const c2 = mx - k * pitch;
+      if (c2 >= lo && c2 <= hi && !hitsLocal(c2, candTol)) return c2;
     }
   }
   return mx;
@@ -179,16 +227,51 @@ function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
 // Pick a non-overlapping horizontal lane Y with dynamic tiered pitch (24 / 18 / 14px).
 // Only offsets when truly stacked (< 6px) over a long corridor (> 60px) to avoid unnecessary zigzags.
 function pickFreeLaneY(targetY, x1, x2, others, strokeWidth) {
+  if (!others || !others.length) return targetY;
+  const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
+  if (hi - lo <= 60) return targetY;
   const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
-  if (!hasHorizOverlap(targetY, x1, x2, others, strictTol, 60)) return targetY;
-  const hCount = countHorizInCorridor(targetY, x1, x2, others);
+  const maxRange = 180; // covers 6 * maxPitch(28) + tol
+
+  // Single-pass extraction of nearby horizontal segments overlapping [lo, hi]
+  const localH = [];
+  let hasStrict = false;
+  let hCount = 0;
+  for (let o = 0; o < others.length; o++) {
+    const pts = others[o];
+    if (!pts || pts.length < 2) continue;
+    const bb = getPtsBox(pts);
+    if (bb.maxX <= lo + 8 || bb.minX >= hi - 8 || bb.maxY < targetY - maxRange || bb.minY > targetY + maxRange) continue;
+    let countedLine = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.y - b.y) > 1) continue;
+      const dy = Math.abs(a.y - targetY);
+      if (dy > maxRange) continue;
+      const sx1 = a.x < b.x ? a.x : b.x;
+      const sx2 = a.x < b.x ? b.x : a.x;
+      const ov = (hi < sx2 ? hi : sx2) - (lo > sx1 ? lo : sx1);
+      if (ov <= 8) continue;
+      localH.push({ y: a.y, ov });
+      if (dy < strictTol && ov > 60) hasStrict = true;
+      if (!countedLine && dy <= 72) { hCount++; countedLine = true; }
+    }
+  }
+  if (!hasStrict) return targetY;
+
   const pitch = computeHorizontalPitch(hCount, strokeWidth);
   const candTol = Math.max(8, Math.floor(pitch * 0.75));
-  for (let k = 1; k <= 6; k++) {
-    for (const sign of [1, -1]) {
-      const cand = targetY + sign * k * pitch;
-      if (!hasHorizOverlap(cand, x1, x2, others, candTol, 12)) return cand;
+  const hitsLocal = cand => {
+    for (let i = 0; i < localH.length; i++) {
+      if (localH[i].ov > 12 && Math.abs(localH[i].y - cand) < candTol) return true;
     }
+    return false;
+  };
+  for (let k = 1; k <= 6; k++) {
+    const c1 = targetY + k * pitch;
+    if (!hitsLocal(c1)) return c1;
+    const c2 = targetY - k * pitch;
+    if (!hitsLocal(c2)) return c2;
   }
   return targetY;
 }
@@ -571,9 +654,13 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
     const isHoriz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
     const aIsCorner = i > 0;
     const bIsCorner = i + 1 < pts.length - 1;
+    const segMinX = a.x < b.x ? a.x : b.x, segMaxX = a.x < b.x ? b.x : a.x;
+    const segMinY = a.y < b.y ? a.y : b.y, segMaxY = a.y < b.y ? b.y : a.y;
     const occ = [];
-    for (const R of frameBoxes) {
+    for (let j = 0; j < frameBoxes.length; j++) {
+      const R = frameBoxes[j];
       if (!R || R.w <= 0 || R.h <= 0) continue;
+      if (segMaxX < R.x || segMinX > R.x + R.w || segMaxY < R.y || segMinY > R.y + R.h) continue;
       const hit = segBoxClip(a.x, a.y, b.x, b.y, R);
       if (hit) occ.push(hit);
     }
@@ -750,15 +837,35 @@ function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
   const lastIdx = verts.length - 1;
   if (!verts || verts.length < 2) return { vertices: [], segments: [] };
 
+  // Compute bounding box of vertical segments in `verts` to fast-reject non-overlapping peers
+  let hasAnyVert = false;
+  let vMinX = Infinity, vMaxX = -Infinity, vMinY = Infinity, vMaxY = -Infinity;
+  for (let i = 0; i < lastIdx; i++) {
+    const a = verts[i], b = verts[i + 1];
+    if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 1) {
+      hasAnyVert = true;
+      if (a.x < vMinX) vMinX = a.x;
+      if (a.x > vMaxX) vMaxX = a.x;
+      const yLo = a.y < b.y ? a.y : b.y, yHi = a.y < b.y ? b.y : a.y;
+      if (yLo < vMinY) vMinY = yLo;
+      if (yHi > vMaxY) vMaxY = yHi;
+    }
+  }
+
   const hSegs = [];
-  if (others && others.length) {
-    for (const pts of others) {
+  if (hasAnyVert && others && others.length) {
+    for (let o = 0; o < others.length; o++) {
+      const pts = others[o];
       if (!pts || pts.length < 2) continue;
+      const bb = getPtsBox(pts);
+      if (bb.maxX <= vMinX + 1 || bb.minX >= vMaxX - 1 || bb.maxY <= vMinY + 2 || bb.minY >= vMaxY - 2) continue;
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1];
-        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 1) {
-          hSegs.push({ y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
-        }
+        if (Math.abs(a.y - b.y) >= 0.5) continue;
+        if (a.y <= vMinY + 2 || a.y >= vMaxY - 2) continue;
+        const x1 = a.x < b.x ? a.x : b.x, x2 = a.x < b.x ? b.x : a.x;
+        if (x2 <= vMinX + 1 || x1 >= vMaxX - 1) continue;
+        hSegs.push({ y: a.y, x1, x2 });
       }
     }
   }
@@ -833,15 +940,23 @@ function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
 // Helper: does polyline `ptsA`'s horizontal segments cross `ptsB`'s vertical segments?
 function hasHorizCrossingVert(ptsA, ptsB) {
   if (!ptsA || ptsA.length < 2 || !ptsB || ptsB.length < 2) return false;
+  const bbA = getPtsBox(ptsA), bbB = getPtsBox(ptsB);
+  if (bbA.maxX <= bbB.minX + 1 || bbB.maxX <= bbA.minX + 1 || bbA.maxY <= bbB.minY + 2 || bbB.maxY <= bbA.minY + 2) return false;
+  const bMinY = bbB.minY, bMaxY = bbB.maxY;
+
   for (let i = 0; i < ptsA.length - 1; i++) {
     const a1 = ptsA[i], a2 = ptsA[i + 1];
     if (Math.abs(a1.y - a2.y) >= 0.5 || Math.abs(a1.x - a2.x) <= 1) continue;
-    const xLo = Math.min(a1.x, a2.x), xHi = Math.max(a1.x, a2.x), hy = a1.y;
+    const hy = a1.y;
+    if (hy <= bMinY + 2 || hy >= bMaxY - 2) continue;
+    const xLo = a1.x < a2.x ? a1.x : a2.x, xHi = a1.x < a2.x ? a2.x : a1.x;
     for (let j = 0; j < ptsB.length - 1; j++) {
       const b1 = ptsB[j], b2 = ptsB[j + 1];
       if (Math.abs(b1.x - b2.x) >= 0.5 || Math.abs(b1.y - b2.y) <= 1) continue;
-      const yLo = Math.min(b1.y, b2.y), yHi = Math.max(b1.y, b2.y), vx = b1.x;
-      if (vx > xLo + 1 && vx < xHi - 1 && hy > yLo + 2 && hy < yHi - 2) return true;
+      const vx = b1.x;
+      if (vx <= xLo + 1 || vx >= xHi - 1) continue;
+      const yLo = b1.y < b2.y ? b1.y : b2.y, yHi = b1.y < b2.y ? b2.y : b1.y;
+      if (hy > yLo + 2 && hy < yHi - 2) return true;
     }
   }
   return false;

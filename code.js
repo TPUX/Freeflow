@@ -113,12 +113,10 @@ function gpd(n, k) {
   return old;
 }
 function spd(n, k, v) {
-  let cur = null, legacy = '';
+  let cur = null;
   try { cur = n.getSharedPluginData(NS, k); } catch (e) { /* ignore */ }
-  try { legacy = n.getPluginData(k); } catch (e) { /* ignore */ }
-  if (cur === v && !legacy) return;   // unchanged — don't write (each write counts as a page change)
+  if (cur === v) return;   // unchanged — don't write (each write counts as a page change)
   n.setSharedPluginData(NS, k, v);
-  if (legacy) { try { n.setPluginData(k, ''); } catch (e) { /* ignore */ } }
 }
 // Set paints / numbers / effects only when they differ, for the same reason.
 function paintsEqual(cur, want) {
@@ -159,6 +157,14 @@ let armedFrom = null;           // "Link from selection": the next object clicke
 let autoConnect = true;         // Shift-click connecting on/off (remembered between sessions)
 let connectorIds = new Set();
 let labelIds = new Set();
+let overlayIds = new Set();
+let diamondBlockIds = new Set();
+let nodeDataCache = new Map(); // connector id → parsed pluginData JSON (zero repeat JSON.parse / IPC)
+const loadedFonts = new Set(); // "family|style" already loaded in this session
+let batchDepth = 0;
+let batchNodes = null;         // Map<id, node|null> valid for one refresh pass
+let batchBoxes = null;         // Map<id, box|null> valid for one refresh pass
+let batchFrames = null;        // Map<lcaId, Array<cachedFrame>> valid for one refresh pass
 let endIndex = new Map();     // object id (an end, or a frame/section around an end) → connector ids
 let byEnd = new Map();        // end object id → connector ids (direct ends only)
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
@@ -193,9 +199,19 @@ function hexToRgb(hex) {
 function styleOf(s) { const o = {}; STYLE_KEYS.forEach(k => { o[k] = s[k]; }); return o; }
 function alive(n) { return !!n && !n.removed; }
 function readData(n) {
-  try { const raw = gpd(n, KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  if (!n) return null;
+  const cached = nodeDataCache.get(n.id);
+  if (cached) return cached;
+  try {
+    const raw = gpd(n, KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    nodeDataCache.set(n.id, parsed);
+    return parsed;
+  } catch (e) { return null; }
 }
 function writeData(n, d) {
+  nodeDataCache.set(n.id, d);
   spd(n, KEY, JSON.stringify(d));
   if (d && d.pts) linePts.set(n.id, d.pts);
   const k = d.from + '|' + d.to;
@@ -204,40 +220,150 @@ function writeData(n, d) {
     [d.from, d.to].forEach(e => { [endIndex, byEnd].forEach(m => { let st = m.get(e); if (!st) m.set(e, st = new Set()); st.add(n.id); }); });
   }
 }
+function beginBatch() {
+  if (batchDepth === 0) {
+    batchNodes = new Map();
+    batchBoxes = new Map();
+    batchFrames = new Map();
+  }
+  batchDepth++;
+}
+function endBatch() {
+  if (batchDepth <= 0) return;
+  batchDepth--;
+  if (batchDepth === 0) {
+    batchNodes = null;
+    batchBoxes = null;
+    batchFrames = null;
+  }
+}
+async function getNodeCached(id) {
+  if (!id) return null;
+  if (batchNodes && batchNodes.has(id)) return batchNodes.get(id);
+  const n = await figma.getNodeByIdAsync(id);
+  if (batchNodes) batchNodes.set(id, n || null);
+  return n;
+}
+async function prefetchNodes(ids) {
+  const uniq = [];
+  const seen = new Set();
+  for (const id of ids) {
+    if (!id || seen.has(id) || (batchNodes && batchNodes.has(id))) continue;
+    seen.add(id);
+    uniq.push(id);
+  }
+  if (!uniq.length) return;
+  const nodes = await Promise.all(uniq.map(id => figma.getNodeByIdAsync(id)));
+  if (batchNodes) {
+    for (let i = 0; i < uniq.length; i++) batchNodes.set(uniq[i], nodes[i] || null);
+  }
+}
+async function ensureFontLoaded(font) {
+  if (!font || !font.family) return;
+  const key = font.family + '|' + font.style;
+  if (loadedFonts.has(key)) return;
+  await figma.loadFontAsync(font);
+  loadedFonts.add(key);
+}
+function ptsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].x !== b[i].x || a[i].y !== b[i].y) return false;
+  }
+  return true;
+}
 function connectorsAt(id) { return indexBuilt ? Array.from(byEnd.get(id) || []) : Array.from(connectorIds); }
 async function rebuildIndex() {
   indexDirty = false;
   const ei = new Map(), be = new Map(), ie = {};
   const add = (m, k, cid) => { let st = m.get(k); if (!st) m.set(k, st = new Set()); st.add(cid); };
-  for (const cid of Array.from(connectorIds)) {
-    const v = await figma.getNodeByIdAsync(cid); const d = alive(v) ? readData(v) : null;
+  const cids = Array.from(connectorIds);
+  await prefetchNodes(cids);
+  const items = [];
+  const endIds = [];
+  for (const cid of cids) {
+    const v = await getNodeCached(cid);
+    const d = alive(v) ? readData(v) : null;
     if (!d) continue;
+    items.push({ cid, d });
+    endIds.push(d.from, d.to);
+  }
+  await prefetchNodes(endIds);
+  for (const { cid, d } of items) {
     ie[cid] = d.from + '|' + d.to;
     for (const e of [d.from, d.to]) {
       add(be, e, cid); add(ei, e, cid);
-      const n = await figma.getNodeByIdAsync(e);
+      const n = await getNodeCached(e);
       if (alive(n)) for (const p of ancestors(n)) add(ei, p.id, cid);
     }
   }
   endIndex = ei; byEnd = be; indexedEnds = ie; indexBuilt = true;
 }
-function isConnector(n) { try { return alive(n) && gpd(n, KEY) !== ''; } catch (e) { return false; } }
-function isLabel(n) { try { return alive(n) && gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; } }
-function isOverlay(n) { try { return alive(n) && gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; } }
-function isTip(n) { try { return alive(n) && gpd(n, TIP_KEY) !== ''; } catch (e) { return false; } }
-function isDiamond(n) { try { return alive(n) && gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; } }
-function isDiamondBlock(n) { try { return alive(n) && gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; } }
+function isConnector(n) {
+  if (!alive(n)) return false;
+  if (connectorIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, KEY) !== ''; } catch (e) { return false; }
+}
+function isLabel(n) {
+  if (!alive(n)) return false;
+  if (labelIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; }
+}
+function isOverlay(n) {
+  if (!alive(n)) return false;
+  if (overlayIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; }
+}
+function isTip(n) {
+  if (!alive(n)) return false;
+  if (tipIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, TIP_KEY) !== ''; } catch (e) { return false; }
+}
+function isDiamond(n) {
+  if (!alive(n)) return false;
+  if (diamondIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; }
+}
+function isDiamondBlock(n) {
+  if (!alive(n)) return false;
+  if (diamondBlockIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; }
+}
 // Diamonds are normal connectable objects; their block statements are not.
-function isOurs(n) { return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n); }
-function isLabelPart(n) { let p = n && n.parent; while (p && p.type !== 'PAGE') { if (isLabel(p) || isTip(p) || isDiamondBlock(p)) return true; p = p.parent; } return false; }
+function isOurs(n) {
+  if (!alive(n)) return false;
+  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
+  if (indexBuilt) return isLabelPart(n);
+  return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
+}
+function isLabelPart(n) {
+  let p = n && n.parent;
+  while (p && p.type !== 'PAGE') {
+    if (labelIds.has(p.id) || tipIds.has(p.id) || diamondBlockIds.has(p.id)) return true;
+    if (!indexBuilt && (isLabel(p) || isTip(p) || isDiamondBlock(p))) return true;
+    p = p.parent;
+  }
+  return false;
+}
 // The editable text in a label (chip: its only text; block: the question, not the IF tag).
 function labelTextNode(lab) {
   if (!lab || !lab.findOne) return lab && lab.type === 'TEXT' ? lab : null;
   return lab.findOne(n => n.type === 'TEXT' && n.name === 'Label text') || lab.findOne(n => n.type === 'TEXT');
 }
 function box(n) {
-  const b = n && n.absoluteBoundingBox;
-  return b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+  if (!n) return null;
+  if (batchBoxes && batchBoxes.has(n.id)) return batchBoxes.get(n.id);
+  const b = n.absoluteBoundingBox;
+  const r = b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+  if (batchBoxes) batchBoxes.set(n.id, r);
+  return r;
 }
 function sigOf(A, B) {
   const r = v => Math.round(v * 10) / 10;
@@ -388,41 +514,89 @@ function countHorizInCorridor(targetY, x1, x2, others) {
   return count;
 }
 
+// Cached AABB for a polyline array (computed once per polyline, reused across all peer checks)
+function getPtsBox(pts) {
+  if (!pts || !pts.length) return null;
+  if (pts._bb) return pts._bb;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+  }
+  const bb = { minX, maxX, minY, maxY };
+  pts._bb = bb;
+  return bb;
+}
+
 // Pick a visible X for the vertical bend (never hidden under a middle frame) with gap-aware dynamic pitch.
 function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
   let lo = Math.min(p0.x, p3.x) + 16, hi = Math.max(p0.x, p3.x) - 16;
   let mx = (p0.x + p3.x) / 2;
+  const xMin = Math.min(p0.x, p3.x), xMax = Math.max(p0.x, p3.x);
   const yLo = Math.min(p0.y, p3.y), yHi = Math.max(p0.y, p3.y);
-  const blockers = (midFrames || []).filter(F =>
-    F && F.w > 0 && F.h > 0 &&
-    F.x + F.w > Math.min(p0.x, p3.x) + 4 && F.x < Math.max(p0.x, p3.x) - 4 &&
-    F.y < yHi + 8 && F.y + F.h > yLo - 8
-  );
-  if (blockers.length) {
-    const insideBlocker = blockers.some(F => mx >= F.x - 8 && mx <= F.x + F.w + 8);
-    if (insideBlocker) {
+  let firstBlocker = null;
+  let insideBlocker = false;
+  if (midFrames && midFrames.length) {
+    for (let i = 0; i < midFrames.length; i++) {
+      const F = midFrames[i];
+      if (!F || F.w <= 0 || F.h <= 0) continue;
+      if (F.x + F.w <= xMin + 4 || F.x >= xMax - 4 || F.y >= yHi + 8 || F.y + F.h <= yLo - 8) continue;
+      if (mx >= F.x - 8 && mx <= F.x + F.w + 8) insideBlocker = true;
+      if (!firstBlocker || (da.x > 0 ? F.x < firstBlocker.x : (F.x + F.w) > (firstBlocker.x + firstBlocker.w))) {
+        firstBlocker = F;
+      }
+    }
+    if (insideBlocker && firstBlocker) {
       if (da.x > 0) {
-        const first = blockers.slice().sort((a, b) => a.x - b.x)[0];
-        if (first.x > p0.x + 20) { lo = p0.x + 16; hi = first.x - 16; mx = (p0.x + first.x) / 2; }
+        if (firstBlocker.x > p0.x + 20) { lo = p0.x + 16; hi = firstBlocker.x - 16; mx = (p0.x + firstBlocker.x) / 2; }
       } else {
-        const first = blockers.slice().sort((a, b) => (b.x + b.w) - (a.x + a.w))[0];
-        if (first.x + first.w < p0.x - 20) { lo = first.x + first.w + 16; hi = p0.x - 16; mx = (first.x + first.w + p0.x) / 2; }
+        if (firstBlocker.x + firstBlocker.w < p0.x - 20) { lo = firstBlocker.x + firstBlocker.w + 16; hi = p0.x - 16; mx = (firstBlocker.x + firstBlocker.w + p0.x) / 2; }
       }
     }
   }
+  if (!others || !others.length) return mx;
+
+  // Single-pass extraction of local vertical segments inside [lo - 32, hi + 32] overlapping [yLo, yHi]
+  const scanLo = lo - 32, scanHi = hi + 32;
+  const gapLo = lo - 16, gapHi = hi + 16;
+  const localV = [];
+  let vCount = 0;
+  for (let o = 0; o < others.length; o++) {
+    const pts = others[o];
+    if (!pts || pts.length < 2) continue;
+    const bb = getPtsBox(pts);
+    if (bb.maxX < scanLo || bb.minX > scanHi || bb.maxY <= yLo + 2 || bb.minY >= yHi - 2) continue;
+    let countedLine = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.x - b.x) > 1) continue;
+      const vx = a.x;
+      if (vx < scanLo || vx > scanHi) continue;
+      const sy1 = a.y < b.y ? a.y : b.y;
+      const sy2 = a.y < b.y ? b.y : a.y;
+      if ((yLo > sy1 ? yLo : sy1) < (yHi < sy2 ? yHi : sy2) - 2) {
+        localV.push(vx);
+        if (!countedLine && vx >= gapLo && vx <= gapHi) { vCount++; countedLine = true; }
+      }
+    }
+  }
+  if (!localV.length) return mx;
+
   const gapW = Math.max(0, hi - lo);
-  const vCount = countVertInGap(lo - 16, hi + 16, p0.y, p3.y, others);
   const pitch = computeVerticalStemPitch(gapW, vCount, strokeWidth);
   const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
   const candTol = Math.max(8, Math.floor(pitch * 0.75));
-  if (hasVertOverlap(mx, p0.y, p3.y, others, strictTol)) {
+  const hitsLocal = (x, tol) => {
+    for (let i = 0; i < localV.length; i++) if (Math.abs(localV[i] - x) < tol) return true;
+    return false;
+  };
+  if (hitsLocal(mx, strictTol)) {
     for (let k = 1; k <= 6; k++) {
-      for (const sign of [1, -1]) {
-        const cand = mx + sign * k * pitch;
-        if (cand >= lo && cand <= hi && !hasVertOverlap(cand, p0.y, p3.y, others, candTol)) {
-          return cand;
-        }
-      }
+      const c1 = mx + k * pitch;
+      if (c1 >= lo && c1 <= hi && !hitsLocal(c1, candTol)) return c1;
+      const c2 = mx - k * pitch;
+      if (c2 >= lo && c2 <= hi && !hitsLocal(c2, candTol)) return c2;
     }
   }
   return mx;
@@ -431,16 +605,51 @@ function pickVisibleStemX(p0, p3, da, midFrames, others, strokeWidth) {
 // Pick a non-overlapping horizontal lane Y with dynamic tiered pitch (24 / 18 / 14px).
 // Only offsets when truly stacked (< 6px) over a long corridor (> 60px) to avoid unnecessary zigzags.
 function pickFreeLaneY(targetY, x1, x2, others, strokeWidth) {
+  if (!others || !others.length) return targetY;
+  const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
+  if (hi - lo <= 60) return targetY;
   const strictTol = Math.max(6, Math.round((strokeWidth || 2) * 3));
-  if (!hasHorizOverlap(targetY, x1, x2, others, strictTol, 60)) return targetY;
-  const hCount = countHorizInCorridor(targetY, x1, x2, others);
+  const maxRange = 180; // covers 6 * maxPitch(28) + tol
+
+  // Single-pass extraction of nearby horizontal segments overlapping [lo, hi]
+  const localH = [];
+  let hasStrict = false;
+  let hCount = 0;
+  for (let o = 0; o < others.length; o++) {
+    const pts = others[o];
+    if (!pts || pts.length < 2) continue;
+    const bb = getPtsBox(pts);
+    if (bb.maxX <= lo + 8 || bb.minX >= hi - 8 || bb.maxY < targetY - maxRange || bb.minY > targetY + maxRange) continue;
+    let countedLine = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (Math.abs(a.y - b.y) > 1) continue;
+      const dy = Math.abs(a.y - targetY);
+      if (dy > maxRange) continue;
+      const sx1 = a.x < b.x ? a.x : b.x;
+      const sx2 = a.x < b.x ? b.x : a.x;
+      const ov = (hi < sx2 ? hi : sx2) - (lo > sx1 ? lo : sx1);
+      if (ov <= 8) continue;
+      localH.push({ y: a.y, ov });
+      if (dy < strictTol && ov > 60) hasStrict = true;
+      if (!countedLine && dy <= 72) { hCount++; countedLine = true; }
+    }
+  }
+  if (!hasStrict) return targetY;
+
   const pitch = computeHorizontalPitch(hCount, strokeWidth);
   const candTol = Math.max(8, Math.floor(pitch * 0.75));
-  for (let k = 1; k <= 6; k++) {
-    for (const sign of [1, -1]) {
-      const cand = targetY + sign * k * pitch;
-      if (!hasHorizOverlap(cand, x1, x2, others, candTol, 12)) return cand;
+  const hitsLocal = cand => {
+    for (let i = 0; i < localH.length; i++) {
+      if (localH[i].ov > 12 && Math.abs(localH[i].y - cand) < candTol) return true;
     }
+    return false;
+  };
+  for (let k = 1; k <= 6; k++) {
+    const c1 = targetY + k * pitch;
+    if (!hitsLocal(c1)) return c1;
+    const c2 = targetY - k * pitch;
+    if (!hitsLocal(c2)) return c2;
   }
   return targetY;
 }
@@ -823,9 +1032,13 @@ function pickVisibleLabelPoint(pts, frameBoxes, cornerRadius) {
     const isHoriz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
     const aIsCorner = i > 0;
     const bIsCorner = i + 1 < pts.length - 1;
+    const segMinX = a.x < b.x ? a.x : b.x, segMaxX = a.x < b.x ? b.x : a.x;
+    const segMinY = a.y < b.y ? a.y : b.y, segMaxY = a.y < b.y ? b.y : a.y;
     const occ = [];
-    for (const R of frameBoxes) {
+    for (let j = 0; j < frameBoxes.length; j++) {
+      const R = frameBoxes[j];
       if (!R || R.w <= 0 || R.h <= 0) continue;
+      if (segMaxX < R.x || segMinX > R.x + R.w || segMaxY < R.y || segMinY > R.y + R.h) continue;
       const hit = segBoxClip(a.x, a.y, b.x, b.y, R);
       if (hit) occ.push(hit);
     }
@@ -1002,15 +1215,35 @@ function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
   const lastIdx = verts.length - 1;
   if (!verts || verts.length < 2) return { vertices: [], segments: [] };
 
+  // Compute bounding box of vertical segments in `verts` to fast-reject non-overlapping peers
+  let hasAnyVert = false;
+  let vMinX = Infinity, vMaxX = -Infinity, vMinY = Infinity, vMaxY = -Infinity;
+  for (let i = 0; i < lastIdx; i++) {
+    const a = verts[i], b = verts[i + 1];
+    if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 1) {
+      hasAnyVert = true;
+      if (a.x < vMinX) vMinX = a.x;
+      if (a.x > vMaxX) vMaxX = a.x;
+      const yLo = a.y < b.y ? a.y : b.y, yHi = a.y < b.y ? b.y : a.y;
+      if (yLo < vMinY) vMinY = yLo;
+      if (yHi > vMaxY) vMaxY = yHi;
+    }
+  }
+
   const hSegs = [];
-  if (others && others.length) {
-    for (const pts of others) {
+  if (hasAnyVert && others && others.length) {
+    for (let o = 0; o < others.length; o++) {
+      const pts = others[o];
       if (!pts || pts.length < 2) continue;
+      const bb = getPtsBox(pts);
+      if (bb.maxX <= vMinX + 1 || bb.minX >= vMaxX - 1 || bb.maxY <= vMinY + 2 || bb.minY >= vMaxY - 2) continue;
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1];
-        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 1) {
-          hSegs.push({ y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
-        }
+        if (Math.abs(a.y - b.y) >= 0.5) continue;
+        if (a.y <= vMinY + 2 || a.y >= vMaxY - 2) continue;
+        const x1 = a.x < b.x ? a.x : b.x, x2 = a.x < b.x ? b.x : a.x;
+        if (x2 <= vMinX + 1 || x1 >= vMaxX - 1) continue;
+        hSegs.push({ y: a.y, x1, x2 });
       }
     }
   }
@@ -1085,15 +1318,23 @@ function buildElbowNetworkWithGaps(verts, others, gapHalf, radius) {
 // Helper: does polyline `ptsA`'s horizontal segments cross `ptsB`'s vertical segments?
 function hasHorizCrossingVert(ptsA, ptsB) {
   if (!ptsA || ptsA.length < 2 || !ptsB || ptsB.length < 2) return false;
+  const bbA = getPtsBox(ptsA), bbB = getPtsBox(ptsB);
+  if (bbA.maxX <= bbB.minX + 1 || bbB.maxX <= bbA.minX + 1 || bbA.maxY <= bbB.minY + 2 || bbB.maxY <= bbA.minY + 2) return false;
+  const bMinY = bbB.minY, bMaxY = bbB.maxY;
+
   for (let i = 0; i < ptsA.length - 1; i++) {
     const a1 = ptsA[i], a2 = ptsA[i + 1];
     if (Math.abs(a1.y - a2.y) >= 0.5 || Math.abs(a1.x - a2.x) <= 1) continue;
-    const xLo = Math.min(a1.x, a2.x), xHi = Math.max(a1.x, a2.x), hy = a1.y;
+    const hy = a1.y;
+    if (hy <= bMinY + 2 || hy >= bMaxY - 2) continue;
+    const xLo = a1.x < a2.x ? a1.x : a2.x, xHi = a1.x < a2.x ? a2.x : a1.x;
     for (let j = 0; j < ptsB.length - 1; j++) {
       const b1 = ptsB[j], b2 = ptsB[j + 1];
       if (Math.abs(b1.x - b2.x) >= 0.5 || Math.abs(b1.y - b2.y) <= 1) continue;
-      const yLo = Math.min(b1.y, b2.y), yHi = Math.max(b1.y, b2.y), vx = b1.x;
-      if (vx > xLo + 1 && vx < xHi - 1 && hy > yLo + 2 && hy < yHi - 2) return true;
+      const vx = b1.x;
+      if (vx <= xLo + 1 || vx >= xHi - 1) continue;
+      const yLo = b1.y < b2.y ? b1.y : b2.y, yHi = b1.y < b2.y ? b2.y : b1.y;
+      if (hy > yLo + 2 && hy < yHi - 2) return true;
     }
   }
   return false;
@@ -1121,6 +1362,28 @@ function escapeBox(n, other) {
 // containers sit (Sections are looked into), near the two ends. Connectors and labels are skipped.
 const FRAME_TYPES = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'GROUP'];
 const LABEL_COST = 12, LABEL_CLEAR = 6;
+function collectLcaItems(lca) {
+  if (batchFrames && batchFrames.has(lca.id)) return batchFrames.get(lca.id);
+  const items = [];
+  const visit = (n, depth) => {
+    const kids = n.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      const c = kids[i];
+      if (c.visible === false) continue;
+      const card = isDiamondBlock(c) || isDiamond(c);
+      const lab = !card && isLabel(c);
+      if (!card && !lab && isOurs(c)) continue;
+      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
+      if (!card && !lab && FRAME_TYPES.indexOf(c.type) === -1) continue;
+      const R = box(c);
+      if (!R) continue;
+      items.push({ id: c.id, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
+    }
+  };
+  try { visit(lca, 0); } catch (e) { /* best effort */ }
+  if (batchFrames) batchFrames.set(lca.id, items);
+  return items;
+}
 function routeFrames(a, b, A, B, selfId) {
   const setB = new Set([b].concat(ancestors(b)).map(n => n.id));
   let lca = figma.currentPage;
@@ -1129,26 +1392,21 @@ function routeFrames(a, b, A, B, selfId) {
   const M = 500;
   const rx = Math.min(A.x, B.x) - M, ry = Math.min(A.y, B.y) - M;
   const rx2 = Math.max(A.x + A.w, B.x + B.w) + M, ry2 = Math.max(A.y + A.h, B.y + B.h) + M;
+  const items = collectLcaItems(lca);
   const out = [];
-  const visit = (n, depth) => {
-    const kids = n.children || [];
-    for (const c of kids) {
-      if (c.visible === false || c.id === a.id || c.id === b.id) continue;
-      // Freeflow's own flow pieces: IF cards and diamonds are solid; another line's label is a soft
-      // obstacle; this line's own label, lines and option pills are ignored.
-      const card = isDiamondBlock(c) || isDiamond(c);
-      const otherLabel = !card && isLabel(c) && gpd(c, LABEL_KEY) !== selfId;
-      if (!card && !otherLabel && isOurs(c)) continue;
-      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
-      if (!card && !otherLabel && FRAME_TYPES.indexOf(c.type) === -1) continue;
-      const R = box(c);
-      if (!R || R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
-      if (otherLabel) { R.cost = LABEL_COST; R.clear = LABEL_CLEAR; }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.id === a.id || it.id === b.id) continue;
+    if (it.isLabel && it.labelOwner === selfId) continue;
+    const R = it.R;
+    if (R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
+    if (it.isLabel) {
+      out.push({ x: R.x, y: R.y, w: R.w, h: R.h, cost: LABEL_COST, clear: LABEL_CLEAR });
+    } else {
       out.push(R);
-      if (out.length > 120) return;
     }
-  };
-  try { visit(lca, 0); } catch (e) { /* best effort */ }
+    if (out.length > 120) break;
+  }
   return out;
 }
 function insideInstance(n) {
@@ -1175,17 +1433,28 @@ async function slotOffset(selfId, endNode, side, role, selfFar) {
   if (!SIDES[side] || !E || isDiamond(endNode)) return { off: 0, list: [] };
   const vert = side === 'left' || side === 'right';   // points spread along y for left/right sides
   const list = [{ id: selfId, key: vert ? selfFar.y : selfFar.x, self: true }];
-  for (const id of connectorsAt(endNode.id)) {
-    if (id === selfId || !connectorIds.has(id)) continue;
-    const c = await figma.getNodeByIdAsync(id);
-    const pd = alive(c) ? readData(c) : null;
-    if (!pd) continue;
-    const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
-    if (!mine) continue;
-    const far = await figma.getNodeByIdAsync(role === 'from' ? pd.to : pd.from);
-    const fb = alive(far) ? box(far) : null;
-    if (!fb) continue;
-    list.push({ id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c, pd });
+  const peerIds = connectorsAt(endNode.id).filter(id => id !== selfId && connectorIds.has(id));
+  if (peerIds.length) {
+    await prefetchNodes(peerIds);
+    const matched = [];
+    const farIds = [];
+    for (const id of peerIds) {
+      const c = await getNodeCached(id);
+      const pd = alive(c) ? readData(c) : null;
+      if (!pd) continue;
+      const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
+      if (!mine) continue;
+      const farId = role === 'from' ? pd.to : pd.from;
+      matched.push({ id, c, pd, farId });
+      farIds.push(farId);
+    }
+    if (farIds.length) await prefetchNodes(farIds);
+    for (const m of matched) {
+      const far = await getNodeCached(m.farId);
+      const fb = alive(far) ? box(far) : null;
+      if (!fb) continue;
+      list.push({ id: m.id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c: m.c, pd: m.pd });
+    }
   }
   list.sort((p, q) => (p.key - q.key) || (p.id < q.id ? -1 : 1));
   const n = list.length, len = vert ? E.h : E.w;
@@ -1208,8 +1477,9 @@ function reslot(list, role, selfId) {
 async function draw(v) {
   const d = readData(v);
   if (!d) return false;
-  const a = await figma.getNodeByIdAsync(d.from);
-  const b = await figma.getNodeByIdAsync(d.to);
+  await prefetchNodes([d.from, d.to]);
+  const a = await getNodeCached(d.from);
+  const b = await getNodeCached(d.to);
   if (!alive(a) || !alive(b) || !box(a) || !box(b)) { await handleMissing(v, d, a, b); return false; }
   d.fa = fingerprint(a); d.fb = fingerprint(b);   // what each end is attached to, for reattaching later
   if (d.orphanSince) { delete d.orphanSince; orphanIds.delete(v.id); await setConnectorHidden(v, d, false); }
@@ -1218,7 +1488,10 @@ async function draw(v) {
   const s = Object.assign({}, DEFAULTS, d.style);
   const sides0 = resolveSides(A, B, s, 0);
   const cA = { x: A.x + A.w / 2, y: A.y + A.h / 2 }, cB = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
-  const slotA = await slotOffset(v.id, a, sides0[0], 'from', cB), slotB = await slotOffset(v.id, b, sides0[1], 'to', cA);
+  const [slotA, slotB] = await Promise.all([
+    slotOffset(v.id, a, sides0[0], 'from', cB),
+    slotOffset(v.id, b, sides0[1], 'to', cA)
+  ]);
   s._o0 = slotA.off; s._o3 = slotB.off;
   const others = [];
   const useAvoid = s.routing === 'avoid';
@@ -1315,14 +1588,14 @@ async function draw(v) {
 
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
   const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-  const ptsChanged = JSON.stringify(prevPts) !== JSON.stringify(newPts);
+  const ptsChanged = !ptsEqual(prevPts, newPts);
   d.sig = sigOf(A, B);
   d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   linePts.set(v.id, newPts);
-  writeData(v, d);
+  nodeDataCache.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
   // once more so it runs cleanly beside them.
   const before = pendingIds.size;
@@ -1338,22 +1611,26 @@ async function draw(v) {
         peersToUpdate.push(oid);
       }
     });
-    for (const oid of peersToUpdate) {
-      const peer = await figma.getNodeByIdAsync(oid);
-      const pd = alive(peer) ? readData(peer) : null;
-      if (pd) {
-        pd.ver = -1;
-        writeData(peer, pd);
-        pendingIds.add(oid);
+    if (peersToUpdate.length) {
+      await prefetchNodes(peersToUpdate);
+      for (const oid of peersToUpdate) {
+        const peer = await getNodeCached(oid);
+        const pd = alive(peer) ? readData(peer) : null;
+        if (pd) {
+          pd.ver = -1;
+          writeData(peer, pd);
+          pendingIds.add(oid);
+        }
       }
     }
   }
   if (didReslot) {
-    d.ver = -1; writeData(v, d); pendingIds.add(v.id);
+    d.ver = -1; pendingIds.add(v.id);
   }
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
+  // Single consolidated writeData happens at the end of placeLabel (zero duplicate JSON.stringify / IPC)
   await placeLabel(v, d, labelMid, labelDir, s, labelAnchor);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
@@ -1361,10 +1638,10 @@ async function draw(v) {
 }
 
 async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
-  let ov = d[key] ? await figma.getNodeByIdAsync(d[key]) : null;
+  let ov = d[key] ? await getNodeCached(d[key]) : null;
   if (!alive(ov)) ov = null;
   if (!segPts || segPts.length < 2) {
-    if (ov) ov.remove();
+    if (ov) { overlayIds.delete(ov.id); ov.remove(); }
     delete d[key];
     return;
   }
@@ -1374,11 +1651,15 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
     par.appendChild(ov);
     spd(ov, OVERLAY_KEY, v.id);
+    overlayIds.add(ov.id);
     d[key] = ov.id;
-  } else if (ov.parent !== par) {
-    par.appendChild(ov);
-  } else if (par.children[par.children.length - 1] !== ov) {
-    try { par.appendChild(ov); } catch (e) { /* ignore */ }
+  } else {
+    overlayIds.add(ov.id);
+    if (ov.parent !== par) {
+      par.appendChild(ov);
+    } else if (par.children[par.children.length - 1] !== ov) {
+      try { par.appendChild(ov); } catch (e) { /* ignore */ }
+    }
   }
 
   let minX = Infinity, minY = Infinity;
@@ -1412,7 +1693,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
   const labelSegW = labelAnchor ? labelAnchor.segWidth : 0;
-  let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  let lab = d.labelId ? await getNodeCached(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
   // Text edited directly on the canvas wins over the stored label.
@@ -1466,8 +1747,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     return;
   }
 
-  await figma.loadFontAsync(LABEL_FONT);
-  await figma.loadFontAsync(LABEL_BOLD);
+  await ensureFontLoaded(LABEL_FONT);
+  await ensureFontLoaded(LABEL_BOLD);
   const parent = v.parent;
   let t;
   const created = !lab;
@@ -1492,7 +1773,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   }
 
   if (t.characters !== text) {
-    try { await figma.loadFontAsync(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
+    try { await ensureFontLoaded(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
     t.characters = text;
   }
   delete d.labelColor;
@@ -1509,7 +1790,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
       setDash(innerChip, isPh ? [3, 3] : []);
     }
     try {
-      await figma.loadFontAsync(t.fontName);
+      await ensureFontLoaded(t.fontName);
       t.lineHeight = { unit: 'PIXELS', value: 16 };
       t.textTruncation = 'DISABLED';
     } catch (e) { /* mixed fonts */ }
@@ -2116,6 +2397,7 @@ async function makeDiamond(c, at) {
   blk.x = Math.round(dia.x + DH - blk.width / 2);
   blk.y = Math.round(dia.y - 12 - blk.height);
   spd(blk, BLOCK_FOR_KEY, dia.id);
+  diamondBlockIds.add(blk.id);
   spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim() }));
   diamondIds.add(dia.id);
   lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
@@ -2293,6 +2575,7 @@ async function restoreDiamondBlock(dia) {
   blk.name = 'Diamond statement';
   inner.name = 'Block';
   spd(blk, BLOCK_FOR_KEY, dia.id);
+  diamondBlockIds.add(blk.id);
   styleIfBlock(blk, info.tone || '');
   info.block = blk.id; info.placed = false; info.x = dia.x; info.y = dia.y;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));
@@ -2635,12 +2918,16 @@ async function handleMissing(v, d, a, b) {
 function removeConnector(v, d) {
   linePts.delete(v.id);
   d = d || readData(v);
+  nodeDataCache.delete(v.id);
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
   if (d) {
     for (const k of ['startOverlayId', 'endOverlayId']) {
-      if (d[k]) figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
+      if (d[k]) {
+        overlayIds.delete(d[k]);
+        figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
+      }
     }
   }
   connectorIds.delete(v.id); orphanIds.delete(v.id);
@@ -2869,38 +3156,50 @@ function scanPage() {
     labs = page.findAll(n => gpd(n, LABEL_KEY) !== '');
   }
   connectorIds = new Set(cons.map(n => n.id));
+  nodeDataCache.clear();
   linePts.clear();
   cons.forEach(n => { const d = readData(n); if (d && d.pts) linePts.set(n.id, d.pts); });
+  try { overlayIds = new Set(tagged(page, OVERLAY_KEY).map(n => n.id)); } catch (e) { overlayIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
   try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
   labelIds = new Set(labs.map(n => n.id));
-  try { tagged(page, BLOCK_FOR_KEY).forEach(rememberBlockText); } catch (e) { /* ignore */ }   // so a deleted IF card can come back with its question
+  let blocks = [];
+  try { blocks = tagged(page, BLOCK_FOR_KEY); diamondBlockIds = new Set(blocks.map(n => n.id)); blocks.forEach(rememberBlockText); } catch (e) { diamondBlockIds = new Set(); }   // so a deleted IF card can come back with its question
   // Bring older IF statements up to the Toolkit card — once per page per session.
   if (!restyledPages.has(page.id)) try {
     restyledPages.add(page.id);
     labs.forEach(n => { if (gpd(n, 'style') === 'block') styleIfBlock(n); });
     const toneOfBlock = {};
     Object.values(lastDiamondInfo).forEach(raw => { try { const i = JSON.parse(raw); if (i.block) toneOfBlock[i.block] = i.tone || ''; } catch (e) { /* ignore */ } });
-    tagged(page, BLOCK_FOR_KEY).forEach(n => styleIfBlock(n, toneOfBlock[n.id] || ''));
+    blocks.forEach(n => styleIfBlock(n, toneOfBlock[n.id] || ''));
   } catch (e) { /* ignore */ }
 }
 
 async function refreshAll(force) {
   scanPage();
   let drawn = 0;
-  for (const id of Array.from(connectorIds)) {
-    const v = await figma.getNodeByIdAsync(id);
-    if (!alive(v)) { connectorIds.delete(id); continue; }
-    if (force) { if (await draw(v)) drawn++; }
+  beginBatch();
+  try {
+    const cids = Array.from(connectorIds);
+    await prefetchNodes(cids);
+    for (const id of cids) {
+      const v = await getNodeCached(id);
+      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (force) { if (await draw(v)) drawn++; }
+    }
+    // Clean up orphaned labels
+    const lids = Array.from(labelIds);
+    await prefetchNodes(lids);
+    for (const id of lids) {
+      const l = await getNodeCached(id);
+      if (!alive(l)) { labelIds.delete(id); continue; }
+      const owner = await getNodeCached(gpd(l, LABEL_KEY));
+      if (!alive(owner)) { labelIds.delete(id); l.remove(); }
+    }
+    if (!force) await refreshChanged();
+  } finally {
+    endBatch();
   }
-  // Clean up orphaned labels
-  for (const id of Array.from(labelIds)) {
-    const l = await figma.getNodeByIdAsync(id);
-    if (!alive(l)) { labelIds.delete(id); continue; }
-    const owner = await figma.getNodeByIdAsync(gpd(l, LABEL_KEY));
-    if (!alive(owner)) { labelIds.delete(id); l.remove(); }
-  }
-  if (!force) await refreshChanged();
   return drawn;
 }
 
@@ -2909,6 +3208,7 @@ async function refreshAll(force) {
 async function refreshChanged(full = true) {
   if (refreshing) { refreshAgain = true; if (full) pendingAll = true; return; }
   refreshing = true;
+  beginBatch();
   try {
     const checkAll = full || pendingAll;
     if (pendingAll && !full) scanPage();   // a line was pasted / restored → pick it up
@@ -2918,13 +3218,24 @@ async function refreshChanged(full = true) {
     pendingIds = new Set();
     const dias = pendingDiamonds; pendingDiamonds = new Set();
     const moved = [];
-    for (const id of ids) {
-      if (!connectorIds.has(id)) continue;
-      const v = await figma.getNodeByIdAsync(id);
-      if (!alive(v)) { connectorIds.delete(id); continue; }
+
+    // Prefetch all candidate connectors and their endpoints in 2 parallel waves instead of 3N serial awaits
+    const activeIds = ids.filter(id => connectorIds.has(id));
+    await prefetchNodes(activeIds);
+    const entries = [];
+    const endIds = [];
+    for (const id of activeIds) {
+      const v = await getNodeCached(id);
+      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
       const d = readData(v);
       if (!d) { connectorIds.delete(id); continue; }
-      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      entries.push({ v, d });
+      endIds.push(d.from, d.to);
+    }
+    await prefetchNodes(endIds);
+
+    for (const { v, d } of entries) {
+      const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) {
         if (diamondIds.has(d.from) && !alive(a)) dias.add(d.from);
         if (diamondIds.has(d.to) && !alive(b)) dias.add(d.to);
@@ -2944,13 +3255,14 @@ async function refreshChanged(full = true) {
     for (const v of moved) {
       if (!alive(v)) continue;
       const d = readData(v); if (!d) continue;
-      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
       if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) await draw(v);   // the diamond pass may have drawn it already
     }
   } catch (e) {
     console.error('Freeflow refresh error', e);
   } finally {
+    endBatch();
     refreshing = false;
     if (refreshAgain) { refreshAgain = false; schedule(); }
   }
@@ -2967,21 +3279,27 @@ function onNodeChange(e) {
   try {
     if (alive(tipLabel) && e.nodeChanges.some(c => c.id === tipLabel.id || (c.type !== 'DELETE' && tipLabel.findOne && tipLabel.findOne(n => n.id === c.id)))) positionTip();
   } catch (err) { /* node gone mid-change — ignore */ }
-  try {
-    const seen = new Set();
-    for (const c of e.nodeChanges) {
-      if (c.type === 'DELETE' || !c.node) continue;
-      let p = c.node;
-      try { while (p && p.type !== 'PAGE' && !isLabel(p) && !isDiamondBlock(p)) p = p.parent; } catch (err) { p = null; }
-      if (p && (isLabel(p) || isDiamondBlock(p)) && !seen.has(p.id)) { seen.add(p.id); anchorLabelGrowth(p); if (isDiamondBlock(p)) rememberBlockText(p); }
-    }
-  } catch (err) { /* ignore */ }
+  if (labelIds.size || diamondBlockIds.size) {
+    try {
+      const seen = new Set();
+      for (const c of e.nodeChanges) {
+        if (c.type === 'DELETE' || !c.node) continue;
+        let p = c.node;
+        try { while (p && p.type !== 'PAGE' && !labelIds.has(p.id) && !diamondBlockIds.has(p.id)) p = p.parent; } catch (err) { p = null; }
+        if (p && (labelIds.has(p.id) || diamondBlockIds.has(p.id)) && !seen.has(p.id)) {
+          seen.add(p.id);
+          anchorLabelGrowth(p);
+          if (diamondBlockIds.has(p.id)) rememberBlockText(p);
+        }
+      }
+    } catch (err) { /* ignore */ }
+  }
   // Only moves / resizes / hide / delete of objects a line is attached to (or the frames and
   // sections around them) matter. Fills, text, plugin data, images, library updates, and
   // Freeflow's own labels, pills and diamond styling are ignored.
   let hit = false;
   for (const c of e.nodeChanges) {
-    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || (c.node && isOverlay(c.node))) continue;
+    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || overlayIds.has(c.id)) continue;
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
       if (!props.some(p => GEOM_PROPS.has(p))) continue;
@@ -3423,7 +3741,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '13';
+const ENGINE_VERSION = '14';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

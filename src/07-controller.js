@@ -86,12 +86,16 @@ async function handleMissing(v, d, a, b) {
 function removeConnector(v, d) {
   linePts.delete(v.id);
   d = d || readData(v);
+  nodeDataCache.delete(v.id);
   if (d && d.labelId) {
     figma.getNodeByIdAsync(d.labelId).then(l => { if (alive(l)) l.remove(); labelIds.delete(d.labelId); });
   }
   if (d) {
     for (const k of ['startOverlayId', 'endOverlayId']) {
-      if (d[k]) figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
+      if (d[k]) {
+        overlayIds.delete(d[k]);
+        figma.getNodeByIdAsync(d[k]).then(ov => { if (alive(ov)) ov.remove(); });
+      }
     }
   }
   connectorIds.delete(v.id); orphanIds.delete(v.id);
@@ -320,38 +324,50 @@ function scanPage() {
     labs = page.findAll(n => gpd(n, LABEL_KEY) !== '');
   }
   connectorIds = new Set(cons.map(n => n.id));
+  nodeDataCache.clear();
   linePts.clear();
   cons.forEach(n => { const d = readData(n); if (d && d.pts) linePts.set(n.id, d.pts); });
+  try { overlayIds = new Set(tagged(page, OVERLAY_KEY).map(n => n.id)); } catch (e) { overlayIds = new Set(); }
   try { const ds = tagged(page, DIAMOND_KEY); diamondIds = new Set(ds.map(n => n.id)); ds.forEach(n => { lastDiamondInfo[n.id] = gpd(n, DIAMOND_KEY); }); } catch (e) { diamondIds = new Set(); }
   try { tagged(page, TIP_KEY).forEach(n => { if (!tipIds.has(n.id) && alive(n)) n.remove(); }); } catch (e) { /* ignore */ }
   labelIds = new Set(labs.map(n => n.id));
-  try { tagged(page, BLOCK_FOR_KEY).forEach(rememberBlockText); } catch (e) { /* ignore */ }   // so a deleted IF card can come back with its question
+  let blocks = [];
+  try { blocks = tagged(page, BLOCK_FOR_KEY); diamondBlockIds = new Set(blocks.map(n => n.id)); blocks.forEach(rememberBlockText); } catch (e) { diamondBlockIds = new Set(); }   // so a deleted IF card can come back with its question
   // Bring older IF statements up to the Toolkit card — once per page per session.
   if (!restyledPages.has(page.id)) try {
     restyledPages.add(page.id);
     labs.forEach(n => { if (gpd(n, 'style') === 'block') styleIfBlock(n); });
     const toneOfBlock = {};
     Object.values(lastDiamondInfo).forEach(raw => { try { const i = JSON.parse(raw); if (i.block) toneOfBlock[i.block] = i.tone || ''; } catch (e) { /* ignore */ } });
-    tagged(page, BLOCK_FOR_KEY).forEach(n => styleIfBlock(n, toneOfBlock[n.id] || ''));
+    blocks.forEach(n => styleIfBlock(n, toneOfBlock[n.id] || ''));
   } catch (e) { /* ignore */ }
 }
 
 async function refreshAll(force) {
   scanPage();
   let drawn = 0;
-  for (const id of Array.from(connectorIds)) {
-    const v = await figma.getNodeByIdAsync(id);
-    if (!alive(v)) { connectorIds.delete(id); continue; }
-    if (force) { if (await draw(v)) drawn++; }
+  beginBatch();
+  try {
+    const cids = Array.from(connectorIds);
+    await prefetchNodes(cids);
+    for (const id of cids) {
+      const v = await getNodeCached(id);
+      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
+      if (force) { if (await draw(v)) drawn++; }
+    }
+    // Clean up orphaned labels
+    const lids = Array.from(labelIds);
+    await prefetchNodes(lids);
+    for (const id of lids) {
+      const l = await getNodeCached(id);
+      if (!alive(l)) { labelIds.delete(id); continue; }
+      const owner = await getNodeCached(gpd(l, LABEL_KEY));
+      if (!alive(owner)) { labelIds.delete(id); l.remove(); }
+    }
+    if (!force) await refreshChanged();
+  } finally {
+    endBatch();
   }
-  // Clean up orphaned labels
-  for (const id of Array.from(labelIds)) {
-    const l = await figma.getNodeByIdAsync(id);
-    if (!alive(l)) { labelIds.delete(id); continue; }
-    const owner = await figma.getNodeByIdAsync(gpd(l, LABEL_KEY));
-    if (!alive(owner)) { labelIds.delete(id); l.remove(); }
-  }
-  if (!force) await refreshChanged();
   return drawn;
 }
 
@@ -360,6 +376,7 @@ async function refreshAll(force) {
 async function refreshChanged(full = true) {
   if (refreshing) { refreshAgain = true; if (full) pendingAll = true; return; }
   refreshing = true;
+  beginBatch();
   try {
     const checkAll = full || pendingAll;
     if (pendingAll && !full) scanPage();   // a line was pasted / restored → pick it up
@@ -369,13 +386,24 @@ async function refreshChanged(full = true) {
     pendingIds = new Set();
     const dias = pendingDiamonds; pendingDiamonds = new Set();
     const moved = [];
-    for (const id of ids) {
-      if (!connectorIds.has(id)) continue;
-      const v = await figma.getNodeByIdAsync(id);
-      if (!alive(v)) { connectorIds.delete(id); continue; }
+
+    // Prefetch all candidate connectors and their endpoints in 2 parallel waves instead of 3N serial awaits
+    const activeIds = ids.filter(id => connectorIds.has(id));
+    await prefetchNodes(activeIds);
+    const entries = [];
+    const endIds = [];
+    for (const id of activeIds) {
+      const v = await getNodeCached(id);
+      if (!alive(v)) { connectorIds.delete(id); nodeDataCache.delete(id); continue; }
       const d = readData(v);
       if (!d) { connectorIds.delete(id); continue; }
-      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      entries.push({ v, d });
+      endIds.push(d.from, d.to);
+    }
+    await prefetchNodes(endIds);
+
+    for (const { v, d } of entries) {
+      const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) {
         if (diamondIds.has(d.from) && !alive(a)) dias.add(d.from);
         if (diamondIds.has(d.to) && !alive(b)) dias.add(d.to);
@@ -395,13 +423,14 @@ async function refreshChanged(full = true) {
     for (const v of moved) {
       if (!alive(v)) continue;
       const d = readData(v); if (!d) continue;
-      const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
+      const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
       if (!alive(a) || !alive(b) || !box(a) || !box(b)) continue;
       if (sigOf(box(a), box(b)) !== d.sig || d.ver !== RENDER_VERSION) await draw(v);   // the diamond pass may have drawn it already
     }
   } catch (e) {
     console.error('Freeflow refresh error', e);
   } finally {
+    endBatch();
     refreshing = false;
     if (refreshAgain) { refreshAgain = false; schedule(); }
   }
@@ -418,21 +447,27 @@ function onNodeChange(e) {
   try {
     if (alive(tipLabel) && e.nodeChanges.some(c => c.id === tipLabel.id || (c.type !== 'DELETE' && tipLabel.findOne && tipLabel.findOne(n => n.id === c.id)))) positionTip();
   } catch (err) { /* node gone mid-change — ignore */ }
-  try {
-    const seen = new Set();
-    for (const c of e.nodeChanges) {
-      if (c.type === 'DELETE' || !c.node) continue;
-      let p = c.node;
-      try { while (p && p.type !== 'PAGE' && !isLabel(p) && !isDiamondBlock(p)) p = p.parent; } catch (err) { p = null; }
-      if (p && (isLabel(p) || isDiamondBlock(p)) && !seen.has(p.id)) { seen.add(p.id); anchorLabelGrowth(p); if (isDiamondBlock(p)) rememberBlockText(p); }
-    }
-  } catch (err) { /* ignore */ }
+  if (labelIds.size || diamondBlockIds.size) {
+    try {
+      const seen = new Set();
+      for (const c of e.nodeChanges) {
+        if (c.type === 'DELETE' || !c.node) continue;
+        let p = c.node;
+        try { while (p && p.type !== 'PAGE' && !labelIds.has(p.id) && !diamondBlockIds.has(p.id)) p = p.parent; } catch (err) { p = null; }
+        if (p && (labelIds.has(p.id) || diamondBlockIds.has(p.id)) && !seen.has(p.id)) {
+          seen.add(p.id);
+          anchorLabelGrowth(p);
+          if (diamondBlockIds.has(p.id)) rememberBlockText(p);
+        }
+      }
+    } catch (err) { /* ignore */ }
+  }
   // Only moves / resizes / hide / delete of objects a line is attached to (or the frames and
   // sections around them) matter. Fills, text, plugin data, images, library updates, and
   // Freeflow's own labels, pills and diamond styling are ignored.
   let hit = false;
   for (const c of e.nodeChanges) {
-    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || (c.node && isOverlay(c.node))) continue;
+    if (connectorIds.has(c.id) || labelIds.has(c.id) || tipIds.has(c.id) || overlayIds.has(c.id)) continue;
     if (c.type === 'PROPERTY_CHANGE') {
       const props = c.properties || [];
       if (!props.some(p => GEOM_PROPS.has(p))) continue;

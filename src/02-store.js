@@ -12,12 +12,10 @@ function gpd(n, k) {
   return old;
 }
 function spd(n, k, v) {
-  let cur = null, legacy = '';
+  let cur = null;
   try { cur = n.getSharedPluginData(NS, k); } catch (e) { /* ignore */ }
-  try { legacy = n.getPluginData(k); } catch (e) { /* ignore */ }
-  if (cur === v && !legacy) return;   // unchanged — don't write (each write counts as a page change)
+  if (cur === v) return;   // unchanged — don't write (each write counts as a page change)
   n.setSharedPluginData(NS, k, v);
-  if (legacy) { try { n.setPluginData(k, ''); } catch (e) { /* ignore */ } }
 }
 // Set paints / numbers / effects only when they differ, for the same reason.
 function paintsEqual(cur, want) {
@@ -58,6 +56,14 @@ let armedFrom = null;           // "Link from selection": the next object clicke
 let autoConnect = true;         // Shift-click connecting on/off (remembered between sessions)
 let connectorIds = new Set();
 let labelIds = new Set();
+let overlayIds = new Set();
+let diamondBlockIds = new Set();
+let nodeDataCache = new Map(); // connector id → parsed pluginData JSON (zero repeat JSON.parse / IPC)
+const loadedFonts = new Set(); // "family|style" already loaded in this session
+let batchDepth = 0;
+let batchNodes = null;         // Map<id, node|null> valid for one refresh pass
+let batchBoxes = null;         // Map<id, box|null> valid for one refresh pass
+let batchFrames = null;        // Map<lcaId, Array<cachedFrame>> valid for one refresh pass
 let endIndex = new Map();     // object id (an end, or a frame/section around an end) → connector ids
 let byEnd = new Map();        // end object id → connector ids (direct ends only)
 let indexedEnds = {};         // connector id → 'from|to' when it was indexed
@@ -92,9 +98,19 @@ function hexToRgb(hex) {
 function styleOf(s) { const o = {}; STYLE_KEYS.forEach(k => { o[k] = s[k]; }); return o; }
 function alive(n) { return !!n && !n.removed; }
 function readData(n) {
-  try { const raw = gpd(n, KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  if (!n) return null;
+  const cached = nodeDataCache.get(n.id);
+  if (cached) return cached;
+  try {
+    const raw = gpd(n, KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    nodeDataCache.set(n.id, parsed);
+    return parsed;
+  } catch (e) { return null; }
 }
 function writeData(n, d) {
+  nodeDataCache.set(n.id, d);
   spd(n, KEY, JSON.stringify(d));
   if (d && d.pts) linePts.set(n.id, d.pts);
   const k = d.from + '|' + d.to;
@@ -103,40 +119,150 @@ function writeData(n, d) {
     [d.from, d.to].forEach(e => { [endIndex, byEnd].forEach(m => { let st = m.get(e); if (!st) m.set(e, st = new Set()); st.add(n.id); }); });
   }
 }
+function beginBatch() {
+  if (batchDepth === 0) {
+    batchNodes = new Map();
+    batchBoxes = new Map();
+    batchFrames = new Map();
+  }
+  batchDepth++;
+}
+function endBatch() {
+  if (batchDepth <= 0) return;
+  batchDepth--;
+  if (batchDepth === 0) {
+    batchNodes = null;
+    batchBoxes = null;
+    batchFrames = null;
+  }
+}
+async function getNodeCached(id) {
+  if (!id) return null;
+  if (batchNodes && batchNodes.has(id)) return batchNodes.get(id);
+  const n = await figma.getNodeByIdAsync(id);
+  if (batchNodes) batchNodes.set(id, n || null);
+  return n;
+}
+async function prefetchNodes(ids) {
+  const uniq = [];
+  const seen = new Set();
+  for (const id of ids) {
+    if (!id || seen.has(id) || (batchNodes && batchNodes.has(id))) continue;
+    seen.add(id);
+    uniq.push(id);
+  }
+  if (!uniq.length) return;
+  const nodes = await Promise.all(uniq.map(id => figma.getNodeByIdAsync(id)));
+  if (batchNodes) {
+    for (let i = 0; i < uniq.length; i++) batchNodes.set(uniq[i], nodes[i] || null);
+  }
+}
+async function ensureFontLoaded(font) {
+  if (!font || !font.family) return;
+  const key = font.family + '|' + font.style;
+  if (loadedFonts.has(key)) return;
+  await figma.loadFontAsync(font);
+  loadedFonts.add(key);
+}
+function ptsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].x !== b[i].x || a[i].y !== b[i].y) return false;
+  }
+  return true;
+}
 function connectorsAt(id) { return indexBuilt ? Array.from(byEnd.get(id) || []) : Array.from(connectorIds); }
 async function rebuildIndex() {
   indexDirty = false;
   const ei = new Map(), be = new Map(), ie = {};
   const add = (m, k, cid) => { let st = m.get(k); if (!st) m.set(k, st = new Set()); st.add(cid); };
-  for (const cid of Array.from(connectorIds)) {
-    const v = await figma.getNodeByIdAsync(cid); const d = alive(v) ? readData(v) : null;
+  const cids = Array.from(connectorIds);
+  await prefetchNodes(cids);
+  const items = [];
+  const endIds = [];
+  for (const cid of cids) {
+    const v = await getNodeCached(cid);
+    const d = alive(v) ? readData(v) : null;
     if (!d) continue;
+    items.push({ cid, d });
+    endIds.push(d.from, d.to);
+  }
+  await prefetchNodes(endIds);
+  for (const { cid, d } of items) {
     ie[cid] = d.from + '|' + d.to;
     for (const e of [d.from, d.to]) {
       add(be, e, cid); add(ei, e, cid);
-      const n = await figma.getNodeByIdAsync(e);
+      const n = await getNodeCached(e);
       if (alive(n)) for (const p of ancestors(n)) add(ei, p.id, cid);
     }
   }
   endIndex = ei; byEnd = be; indexedEnds = ie; indexBuilt = true;
 }
-function isConnector(n) { try { return alive(n) && gpd(n, KEY) !== ''; } catch (e) { return false; } }
-function isLabel(n) { try { return alive(n) && gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; } }
-function isOverlay(n) { try { return alive(n) && gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; } }
-function isTip(n) { try { return alive(n) && gpd(n, TIP_KEY) !== ''; } catch (e) { return false; } }
-function isDiamond(n) { try { return alive(n) && gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; } }
-function isDiamondBlock(n) { try { return alive(n) && gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; } }
+function isConnector(n) {
+  if (!alive(n)) return false;
+  if (connectorIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, KEY) !== ''; } catch (e) { return false; }
+}
+function isLabel(n) {
+  if (!alive(n)) return false;
+  if (labelIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, LABEL_KEY) !== ''; } catch (e) { return false; }
+}
+function isOverlay(n) {
+  if (!alive(n)) return false;
+  if (overlayIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, OVERLAY_KEY) !== ''; } catch (e) { return false; }
+}
+function isTip(n) {
+  if (!alive(n)) return false;
+  if (tipIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, TIP_KEY) !== ''; } catch (e) { return false; }
+}
+function isDiamond(n) {
+  if (!alive(n)) return false;
+  if (diamondIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, DIAMOND_KEY) !== ''; } catch (e) { return false; }
+}
+function isDiamondBlock(n) {
+  if (!alive(n)) return false;
+  if (diamondBlockIds.has(n.id)) return true;
+  if (indexBuilt) return false;
+  try { return gpd(n, BLOCK_FOR_KEY) !== ''; } catch (e) { return false; }
+}
 // Diamonds are normal connectable objects; their block statements are not.
-function isOurs(n) { return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n); }
-function isLabelPart(n) { let p = n && n.parent; while (p && p.type !== 'PAGE') { if (isLabel(p) || isTip(p) || isDiamondBlock(p)) return true; p = p.parent; } return false; }
+function isOurs(n) {
+  if (!alive(n)) return false;
+  if (connectorIds.has(n.id) || labelIds.has(n.id) || overlayIds.has(n.id) || tipIds.has(n.id) || diamondBlockIds.has(n.id)) return true;
+  if (indexBuilt) return isLabelPart(n);
+  return isConnector(n) || isLabel(n) || isOverlay(n) || isTip(n) || isDiamondBlock(n) || isLabelPart(n);
+}
+function isLabelPart(n) {
+  let p = n && n.parent;
+  while (p && p.type !== 'PAGE') {
+    if (labelIds.has(p.id) || tipIds.has(p.id) || diamondBlockIds.has(p.id)) return true;
+    if (!indexBuilt && (isLabel(p) || isTip(p) || isDiamondBlock(p))) return true;
+    p = p.parent;
+  }
+  return false;
+}
 // The editable text in a label (chip: its only text; block: the question, not the IF tag).
 function labelTextNode(lab) {
   if (!lab || !lab.findOne) return lab && lab.type === 'TEXT' ? lab : null;
   return lab.findOne(n => n.type === 'TEXT' && n.name === 'Label text') || lab.findOne(n => n.type === 'TEXT');
 }
 function box(n) {
-  const b = n && n.absoluteBoundingBox;
-  return b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+  if (!n) return null;
+  if (batchBoxes && batchBoxes.has(n.id)) return batchBoxes.get(n.id);
+  const b = n.absoluteBoundingBox;
+  const r = b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+  if (batchBoxes) batchBoxes.set(n.id, r);
+  return r;
 }
 function sigOf(A, B) {
   const r = v => Math.round(v * 10) / 10;

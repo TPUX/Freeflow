@@ -393,6 +393,7 @@ async function makeDiamond(c, at) {
   blk.x = Math.round(dia.x + DH - blk.width / 2);
   blk.y = Math.round(dia.y - 12 - blk.height);
   spd(blk, BLOCK_FOR_KEY, dia.id);
+  diamondBlockIds.add(blk.id);
   spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim() }));
   diamondIds.add(dia.id);
   lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
@@ -570,6 +571,7 @@ async function restoreDiamondBlock(dia) {
   blk.name = 'Diamond statement';
   inner.name = 'Block';
   spd(blk, BLOCK_FOR_KEY, dia.id);
+  diamondBlockIds.add(blk.id);
   styleIfBlock(blk, info.tone || '');
   info.block = blk.id; info.placed = false; info.x = dia.x; info.y = dia.y;
   spd(dia, DIAMOND_KEY, JSON.stringify(info));

@@ -19,6 +19,28 @@ function escapeBox(n, other) {
 // containers sit (Sections are looked into), near the two ends. Connectors and labels are skipped.
 const FRAME_TYPES = ['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'GROUP'];
 const LABEL_COST = 12, LABEL_CLEAR = 6;
+function collectLcaItems(lca) {
+  if (batchFrames && batchFrames.has(lca.id)) return batchFrames.get(lca.id);
+  const items = [];
+  const visit = (n, depth) => {
+    const kids = n.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      const c = kids[i];
+      if (c.visible === false) continue;
+      const card = isDiamondBlock(c) || isDiamond(c);
+      const lab = !card && isLabel(c);
+      if (!card && !lab && isOurs(c)) continue;
+      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
+      if (!card && !lab && FRAME_TYPES.indexOf(c.type) === -1) continue;
+      const R = box(c);
+      if (!R) continue;
+      items.push({ id: c.id, R, isCard: card, isLabel: lab, labelOwner: lab ? gpd(c, LABEL_KEY) : '' });
+    }
+  };
+  try { visit(lca, 0); } catch (e) { /* best effort */ }
+  if (batchFrames) batchFrames.set(lca.id, items);
+  return items;
+}
 function routeFrames(a, b, A, B, selfId) {
   const setB = new Set([b].concat(ancestors(b)).map(n => n.id));
   let lca = figma.currentPage;
@@ -27,26 +49,21 @@ function routeFrames(a, b, A, B, selfId) {
   const M = 500;
   const rx = Math.min(A.x, B.x) - M, ry = Math.min(A.y, B.y) - M;
   const rx2 = Math.max(A.x + A.w, B.x + B.w) + M, ry2 = Math.max(A.y + A.h, B.y + B.h) + M;
+  const items = collectLcaItems(lca);
   const out = [];
-  const visit = (n, depth) => {
-    const kids = n.children || [];
-    for (const c of kids) {
-      if (c.visible === false || c.id === a.id || c.id === b.id) continue;
-      // Freeflow's own flow pieces: IF cards and diamonds are solid; another line's label is a soft
-      // obstacle; this line's own label, lines and option pills are ignored.
-      const card = isDiamondBlock(c) || isDiamond(c);
-      const otherLabel = !card && isLabel(c) && gpd(c, LABEL_KEY) !== selfId;
-      if (!card && !otherLabel && isOurs(c)) continue;
-      if (c.type === 'SECTION') { if (depth < 2) visit(c, depth + 1); continue; }
-      if (!card && !otherLabel && FRAME_TYPES.indexOf(c.type) === -1) continue;
-      const R = box(c);
-      if (!R || R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
-      if (otherLabel) { R.cost = LABEL_COST; R.clear = LABEL_CLEAR; }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.id === a.id || it.id === b.id) continue;
+    if (it.isLabel && it.labelOwner === selfId) continue;
+    const R = it.R;
+    if (R.x > rx2 || R.y > ry2 || R.x + R.w < rx || R.y + R.h < ry) continue;
+    if (it.isLabel) {
+      out.push({ x: R.x, y: R.y, w: R.w, h: R.h, cost: LABEL_COST, clear: LABEL_CLEAR });
+    } else {
       out.push(R);
-      if (out.length > 120) return;
     }
-  };
-  try { visit(lca, 0); } catch (e) { /* best effort */ }
+    if (out.length > 120) break;
+  }
   return out;
 }
 function insideInstance(n) {
@@ -73,17 +90,28 @@ async function slotOffset(selfId, endNode, side, role, selfFar) {
   if (!SIDES[side] || !E || isDiamond(endNode)) return { off: 0, list: [] };
   const vert = side === 'left' || side === 'right';   // points spread along y for left/right sides
   const list = [{ id: selfId, key: vert ? selfFar.y : selfFar.x, self: true }];
-  for (const id of connectorsAt(endNode.id)) {
-    if (id === selfId || !connectorIds.has(id)) continue;
-    const c = await figma.getNodeByIdAsync(id);
-    const pd = alive(c) ? readData(c) : null;
-    if (!pd) continue;
-    const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
-    if (!mine) continue;
-    const far = await figma.getNodeByIdAsync(role === 'from' ? pd.to : pd.from);
-    const fb = alive(far) ? box(far) : null;
-    if (!fb) continue;
-    list.push({ id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c, pd });
+  const peerIds = connectorsAt(endNode.id).filter(id => id !== selfId && connectorIds.has(id));
+  if (peerIds.length) {
+    await prefetchNodes(peerIds);
+    const matched = [];
+    const farIds = [];
+    for (const id of peerIds) {
+      const c = await getNodeCached(id);
+      const pd = alive(c) ? readData(c) : null;
+      if (!pd) continue;
+      const mine = role === 'from' ? (pd.from === endNode.id && pd.sa === side) : (pd.to === endNode.id && pd.sb === side);
+      if (!mine) continue;
+      const farId = role === 'from' ? pd.to : pd.from;
+      matched.push({ id, c, pd, farId });
+      farIds.push(farId);
+    }
+    if (farIds.length) await prefetchNodes(farIds);
+    for (const m of matched) {
+      const far = await getNodeCached(m.farId);
+      const fb = alive(far) ? box(far) : null;
+      if (!fb) continue;
+      list.push({ id: m.id, key: vert ? fb.y + fb.h / 2 : fb.x + fb.w / 2, c: m.c, pd: m.pd });
+    }
   }
   list.sort((p, q) => (p.key - q.key) || (p.id < q.id ? -1 : 1));
   const n = list.length, len = vert ? E.h : E.w;
@@ -106,8 +134,9 @@ function reslot(list, role, selfId) {
 async function draw(v) {
   const d = readData(v);
   if (!d) return false;
-  const a = await figma.getNodeByIdAsync(d.from);
-  const b = await figma.getNodeByIdAsync(d.to);
+  await prefetchNodes([d.from, d.to]);
+  const a = await getNodeCached(d.from);
+  const b = await getNodeCached(d.to);
   if (!alive(a) || !alive(b) || !box(a) || !box(b)) { await handleMissing(v, d, a, b); return false; }
   d.fa = fingerprint(a); d.fb = fingerprint(b);   // what each end is attached to, for reattaching later
   if (d.orphanSince) { delete d.orphanSince; orphanIds.delete(v.id); await setConnectorHidden(v, d, false); }
@@ -116,7 +145,10 @@ async function draw(v) {
   const s = Object.assign({}, DEFAULTS, d.style);
   const sides0 = resolveSides(A, B, s, 0);
   const cA = { x: A.x + A.w / 2, y: A.y + A.h / 2 }, cB = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
-  const slotA = await slotOffset(v.id, a, sides0[0], 'from', cB), slotB = await slotOffset(v.id, b, sides0[1], 'to', cA);
+  const [slotA, slotB] = await Promise.all([
+    slotOffset(v.id, a, sides0[0], 'from', cB),
+    slotOffset(v.id, b, sides0[1], 'to', cA)
+  ]);
   s._o0 = slotA.off; s._o3 = slotB.off;
   const others = [];
   const useAvoid = s.routing === 'avoid';
@@ -213,14 +245,14 @@ async function draw(v) {
 
   const prevPts = Array.isArray(d.pts) ? d.pts : null;
   const newPts = s.path === 'curved' ? [g.verts[0], g.mid, g.verts[g.verts.length - 1]] : g.verts.map(p => ({ x: Math.round(p.x), y: Math.round(p.y) }));
-  const ptsChanged = JSON.stringify(prevPts) !== JSON.stringify(newPts);
+  const ptsChanged = !ptsEqual(prevPts, newPts);
   d.sig = sigOf(A, B);
   d.sa = g.sides[0]; d.sb = g.sides[1]; d.o0 = s._o0 || 0; d.o3 = s._o3 || 0;
   d.ver = RENDER_VERSION;
   d.mid = { x: labelMid.x, y: labelMid.y };   // visible gap midpoint, used to place the Chip / Block pills
   d.pts = newPts;
   linePts.set(v.id, newPts);
-  writeData(v, d);
+  nodeDataCache.set(v.id, d);
   // A line joined or left this side → neighbours move to their new points; then route this line
   // once more so it runs cleanly beside them.
   const before = pendingIds.size;
@@ -236,22 +268,26 @@ async function draw(v) {
         peersToUpdate.push(oid);
       }
     });
-    for (const oid of peersToUpdate) {
-      const peer = await figma.getNodeByIdAsync(oid);
-      const pd = alive(peer) ? readData(peer) : null;
-      if (pd) {
-        pd.ver = -1;
-        writeData(peer, pd);
-        pendingIds.add(oid);
+    if (peersToUpdate.length) {
+      await prefetchNodes(peersToUpdate);
+      for (const oid of peersToUpdate) {
+        const peer = await getNodeCached(oid);
+        const pd = alive(peer) ? readData(peer) : null;
+        if (pd) {
+          pd.ver = -1;
+          writeData(peer, pd);
+          pendingIds.add(oid);
+        }
       }
     }
   }
   if (didReslot) {
-    d.ver = -1; writeData(v, d); pendingIds.add(v.id);
+    d.ver = -1; pendingIds.add(v.id);
   }
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
+  // Single consolidated writeData happens at the end of placeLabel (zero duplicate JSON.stringify / IPC)
   await placeLabel(v, d, labelMid, labelDir, s, labelAnchor);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
@@ -259,10 +295,10 @@ async function draw(v) {
 }
 
 async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
-  let ov = d[key] ? await figma.getNodeByIdAsync(d[key]) : null;
+  let ov = d[key] ? await getNodeCached(d[key]) : null;
   if (!alive(ov)) ov = null;
   if (!segPts || segPts.length < 2) {
-    if (ov) ov.remove();
+    if (ov) { overlayIds.delete(ov.id); ov.remove(); }
     delete d[key];
     return;
   }
@@ -272,11 +308,15 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
     ov.name = v.name + (key === 'startOverlayId' ? ' (start)' : ' (end)');
     par.appendChild(ov);
     spd(ov, OVERLAY_KEY, v.id);
+    overlayIds.add(ov.id);
     d[key] = ov.id;
-  } else if (ov.parent !== par) {
-    par.appendChild(ov);
-  } else if (par.children[par.children.length - 1] !== ov) {
-    try { par.appendChild(ov); } catch (e) { /* ignore */ }
+  } else {
+    overlayIds.add(ov.id);
+    if (ov.parent !== par) {
+      par.appendChild(ov);
+    } else if (par.children[par.children.length - 1] !== ov) {
+      try { par.appendChild(ov); } catch (e) { /* ignore */ }
+    }
   }
 
   let minX = Infinity, minY = Infinity;
@@ -310,7 +350,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
   const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
   const labelSegW = labelAnchor ? labelAnchor.segWidth : 0;
-  let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
+  let lab = d.labelId ? await getNodeCached(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
   // Text edited directly on the canvas wins over the stored label.
@@ -364,8 +404,8 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
     return;
   }
 
-  await figma.loadFontAsync(LABEL_FONT);
-  await figma.loadFontAsync(LABEL_BOLD);
+  await ensureFontLoaded(LABEL_FONT);
+  await ensureFontLoaded(LABEL_BOLD);
   const parent = v.parent;
   let t;
   const created = !lab;
@@ -390,7 +430,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
   }
 
   if (t.characters !== text) {
-    try { await figma.loadFontAsync(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
+    try { await ensureFontLoaded(t.fontName); } catch (e) { /* mixed fonts — fall back */ t.fontName = LABEL_BOLD; }
     t.characters = text;
   }
   delete d.labelColor;
@@ -407,7 +447,7 @@ async function placeLabel(v, d, mid, dir, s, labelAnchor) {
       setDash(innerChip, isPh ? [3, 3] : []);
     }
     try {
-      await figma.loadFontAsync(t.fontName);
+      await ensureFontLoaded(t.fontName);
       t.lineHeight = { unit: 'PIXELS', value: 16 };
       t.textTruncation = 'DISABLED';
     } catch (e) { /* mixed fonts */ }
