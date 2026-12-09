@@ -527,6 +527,69 @@ async function onSelectionChange(snapshot) {
       lastSelIds = figma.currentPage.selection.map(n => n.id);
       return;
     }
+    if (choice && choice.toggleMenu) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      if (alive(conn)) {
+        tipOpenMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
+        await showTip(conn, true);
+        figma.currentPage.selection = [conn];
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.presetId) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const p = presets.find(x => x.id === choice.presetId);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd && p) {
+        const hex = String(p.color || '').toUpperCase();
+        const patch = {
+          color: p.color,
+          tone: FLOW_COLORS.some(([, h]) => h === hex) ? hex : '',
+          dashed: !!p.dashed,
+          path: p.path,
+          startCap: p.startCap,
+          endCap: p.endCap,
+          width: p.width,
+          radius: p.radius,
+          routing: p.routing || 'direct',
+          layerOrder: p.layerOrder || 'behind'
+        };
+        cd.style = Object.assign({}, DEFAULTS, cd.style, patch);
+        writeData(conn, cd);
+        settings = Object.assign({}, DEFAULTS, settings, patch, { auto: autoConnect, mode: 'chain' });
+        figma.clientStorage.setAsync('settings', settings).catch(() => {});
+        try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.removeLabel) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd) {
+        cd.label = '';
+        delete cd.labelSynced;
+        delete cd.userMovedLabel;
+        delete cd.labelT;
+        writeData(conn, cd);
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
     if (choice && (choice.color || choice.pos || choice.dashed !== undefined)) {
       cancelTipRemoval();
       const conn = await figma.getNodeByIdAsync(choice.c);
@@ -543,12 +606,14 @@ async function onSelectionChange(snapshot) {
           if (choice.color) { settings.tone = choice.color; settings.color = choice.color; }
           if (choice.dashed !== undefined) settings.dashed = choice.dashed;
           figma.clientStorage.setAsync('settings', settings).catch(() => {});
-          try { figma.ui.postMessage({ type: 'init', settings }); } catch (e) { /* ignore */ }
+          try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
         }
         await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
         figma.currentPage.selection = [conn];   // keep the line selected
+        postState();
       }
-      if (!(cd && await refreshToolbar())) await removeTip();   // toolbar stays open, highlight moves
       lastSelIds = figma.currentPage.selection.map(n => n.id);
       return;
     }

@@ -2047,11 +2047,31 @@ function styleIfBlock(lab, tone) {
 }
 
 // === MODULE: src/05-canvas-widgets.js ===
-// ---------- label style tooltip (on canvas, next to a selected label) ----------
-// Two option pills, each its own Group (so one click selects the option and no
-// frame names show on the canvas).
+// ---------- on-canvas Action Bar (Figma-style single-row bar + mutually exclusive popover) ----------
+const LABEL_TYPE_NAMES = { chip: 'Label', block: 'Condition', diamond: 'Branch' };
+
+function matchConnectorPreset(style, list) {
+  if (!style || !Array.isArray(list)) return null;
+  const sColor = String(style.color || '').toUpperCase();
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (!p) continue;
+    const same = String(p.color || '').toUpperCase() === sColor
+      && !!p.dashed === !!style.dashed
+      && p.path === style.path
+      && p.startCap === style.startCap
+      && p.endCap === style.endCap
+      && Number(p.width) === Number(style.width)
+      && (p.path !== 'elbow' || p.radius == null || Number(p.radius) === Number(style.radius));
+    if (same) return p;
+  }
+  return null;
+}
+
+let tipOpenMenu = null; // 'preset' | 'color' | 'type' | null
+
 async function removeTip() {
-  const nodes = tipNodes; tipNodes = []; tipIds = new Set(); tipLabel = null; tipConnector = null; tipAt = null; tipDiamond = null; tipLayout = null; tipSig = '';
+  const nodes = tipNodes; tipNodes = []; tipIds = new Set(); tipLabel = null; tipConnector = null; tipAt = null; tipDiamond = null; tipLayout = null; tipSig = ''; tipOpenMenu = null;
   nodes.forEach(n => { try { if (alive(n)) n.remove(); } catch (e) { /* ignore */ } });
   sweepTips();
 }
@@ -2066,76 +2086,92 @@ function sweepTips() {
 }
 let tipBusy = false;   // showTip is async — never build two sets at once
 
-let tipConnector = null;          // connector the pills belong to
-let tipAt = null;                 // point on the line where the pills sit (absolute)
+let tipConnector = null;          // connector the bar belongs to
+let tipAt = null;                 // point on the line where the bar sits (absolute)
 let diamondIds = new Set();       // decision diamonds on this page
 const lastDiamondInfo = {};       // diamond id → its last pluginData (to clean up its block after delete)
 let lastSelIds = [];              // previous selection (diamond → click a line links it)
 
-// Show the Chip / Block statement pills for a connector: next to its label, or at the
-// middle of the line when it has no label yet.
-async function showTip(c) {
+async function showTip(c, keepMenu) {
   if (tipBusy) return;
   tipBusy = true;
-  try { await showTipInner(c); } finally { tipBusy = false; sweepTips(); }
+  try { await showTipInner(c, keepMenu); } finally { tipBusy = false; sweepTips(); }
 }
-// Selection options: row 1 = the type pills (Chip / Block statement / Diamond statement),
-// row 2 = a black toolbar (like Figma's / the Freeflow panel's) with the flow colors + Dotted.
-// Every option is its own Group (one click selects it, no frame names); the bar behind is inert.
+
 const UI_BRAND = { r: 0x0D / 255, g: 0x99 / 255, b: 1 };
 const TB_BG = { r: 0x1E / 255, g: 0x1E / 255, b: 0x1E / 255 };
-const TB_DIV = { r: 0x44 / 255, g: 0x44 / 255, b: 0x44 / 255 };
+const TB_DIV = { r: 0x3A / 255, g: 0x3A / 255, b: 0x3A / 255 };
+const TB_ACTIVE = { r: 0x32 / 255, g: 0x32 / 255, b: 0x32 / 255 };
 let tipDiamond = null;            // diamond the toolbar belongs to (diamond toolbar)
 let tipLayout = null, tipSig = '';
 
 function tipData(g) { try { return JSON.parse(gpd(g, TIP_KEY)); } catch (e) { return {}; } }
 
-// Row 1 pill — the original styling.
-function tipPill(parent, name, on, data) {
-  const o = figma.createFrame();
-  o.name = name;
-  o.layoutMode = 'HORIZONTAL'; o.primaryAxisSizingMode = 'AUTO'; o.counterAxisSizingMode = 'AUTO';
-  o.paddingLeft = o.paddingRight = 10; o.paddingTop = o.paddingBottom = 5;
-  o.cornerRadius = 8;
-  o.fills = [{ type: 'SOLID', color: on ? CHIP_FILL : BLOCK_FILL }];
-  o.strokes = [{ type: 'SOLID', color: on ? CHIP_STROKE : WHITE, opacity: on ? 1 : 0.12 }];
-  o.strokeWeight = 1;
-  o.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.2 }, offset: { x: 0, y: 2 }, radius: 8, spread: 0, visible: true, blendMode: 'NORMAL' }];
-  const t = figma.createText();
-  t.fontName = LABEL_FONT; t.fontSize = 11;
-  t.characters = (on ? '✓ ' : '+ ') + name;
-  t.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.8 }];
-  o.appendChild(t);
-  parent.appendChild(o);
-  const g = figma.group([o], parent);
-  g.name = 'Freeflow · ' + name;
-  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 0 }, data)));
-  return g;
+function makeCaretSvg() {
+  const v = figma.createVector();
+  v.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 3 3 L 6 0' }];
+  v.strokeWeight = 1.2;
+  v.strokeCap = 'ROUND';
+  v.strokeJoin = 'ROUND';
+  v.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.65 }];
+  return v;
 }
-// Toolbar segment (text) and swatch (dot) — styled for the black bar.
-function tbSegment(parent, label, on, data) {
+
+// Primary action button inside the single-row Action Bar (optional color line/dot + label + caret).
+function tbActionBtn(parent, opts, data) {
   const o = figma.createFrame();
-  o.name = label;
-  o.layoutMode = 'HORIZONTAL'; o.primaryAxisSizingMode = 'AUTO'; o.counterAxisSizingMode = 'FIXED';
+  o.name = opts.label || opts.name || 'Action';
+  o.layoutMode = 'HORIZONTAL';
+  o.primaryAxisSizingMode = 'AUTO';
+  o.counterAxisSizingMode = 'FIXED';
   o.resize(10, 24);
   o.counterAxisAlignItems = 'CENTER';
-  o.paddingLeft = o.paddingRight = 8;
-  o.cornerRadius = 4;
-  const t = figma.createText();
-  t.fontName = LABEL_FONT; t.fontSize = 11; t.characters = label;
-  o.appendChild(t);
+  o.itemSpacing = 6;
+  o.paddingLeft = opts.padL != null ? opts.padL : 8;
+  o.paddingRight = opts.padR != null ? opts.padR : 8;
+  o.cornerRadius = 5;
+  o.fills = opts.open ? [{ type: 'SOLID', color: TB_ACTIVE }] : opts.active ? [{ type: 'SOLID', color: UI_BRAND }] : [];
+
+  if (opts.lineHex) {
+    const ln = figma.createVector();
+    ln.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 12 0' }];
+    ln.strokeWeight = 2;
+    ln.strokeCap = 'ROUND';
+    if (opts.dashed) ln.dashPattern = [3, 2.5];
+    ln.strokes = [{ type: 'SOLID', color: hexToRgb(opts.lineHex) }];
+    o.appendChild(ln);
+  }
+  if (opts.dotHex) {
+    const dot = figma.createEllipse();
+    dot.resize(12, 12);
+    dot.fills = [{ type: 'SOLID', color: hexToRgb(opts.dotHex) }];
+    dot.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.28 }];
+    dot.strokeWeight = 1;
+    o.appendChild(dot);
+  }
+  if (opts.label) {
+    const t = figma.createText();
+    t.fontName = LABEL_FONT;
+    t.fontSize = 11;
+    t.characters = opts.label;
+    t.fills = [{ type: 'SOLID', color: opts.danger ? { r: 1, g: 0.45, b: 0.42 } : WHITE, opacity: (opts.open || opts.active) ? 1 : 0.9 }];
+    o.appendChild(t);
+  }
+  if (opts.caret) {
+    o.appendChild(makeCaretSvg());
+  }
   parent.appendChild(o);
   const g = figma.group([o], parent);
-  g.name = 'Freeflow · ' + label;
-  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 1 }, data)));
-  tbRestyle(g, on);
+  g.name = 'Freeflow · ' + (opts.name || opts.label || 'Action');
+  spd(g, TIP_KEY, JSON.stringify(data));
   return g;
 }
+
 function tbSwatch(parent, name, hex, on, data) {
   const cell = figma.createFrame();
   cell.name = name;
   cell.resize(24, 24);
-  cell.cornerRadius = 4;
+  cell.cornerRadius = 5;
   cell.fills = [];
   const dot = figma.createEllipse();
   dot.resize(14, 14); dot.x = 5; dot.y = 5;
@@ -2149,14 +2185,15 @@ function tbSwatch(parent, name, hex, on, data) {
   tbRestyle(g, on);
   return g;
 }
+
 // Solid / dashed line segment — same icons as the panel's line style control.
 function tbLineSeg(parent, dashed, on, data) {
   const o = figma.createFrame();
   o.name = dashed ? 'Dashed line' : 'Solid line';
-  o.resize(30, 24);
-  o.cornerRadius = 4;
+  o.resize(28, 24);
+  o.cornerRadius = 5;
   const v = figma.createVector();
-  v.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 18 0' }];
+  v.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 16 0' }];
   v.strokeWeight = 1.5;
   v.strokeCap = 'NONE';
   if (dashed) v.dashPattern = [3, 2.5];
@@ -2169,38 +2206,7 @@ function tbLineSeg(parent, dashed, on, data) {
   tbRestyle(g, on);
   return g;
 }
-// Alignment segment — same icons as the panel's label position control.
-// The line is drawn white, the chip as a small white block beside / on it.
-const ALIGN_OPTS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom']];
-function tbAlignSeg(parent, pos, name, on, data) {
-  const o = figma.createFrame();
-  o.name = name;
-  o.resize(30, 24);
-  o.cornerRadius = 4;
-  const ln = figma.createVector();
-  const rc = figma.createRectangle();
-  rc.cornerRadius = 1.5;
-  const vertLine = pos === 'left' || pos === 'center' || pos === 'right';
-  if (vertLine) {
-    ln.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 0 14' }];
-    rc.resize(pos === 'center' ? 10 : 8, 6);
-    const lx = pos === 'left' ? 19 : pos === 'right' ? 11 : 15;
-    o.appendChild(ln); ln.x = lx; ln.y = 5;
-    o.appendChild(rc); rc.y = 9; rc.x = pos === 'left' ? 9 : pos === 'right' ? 13 : 10;
-  } else {
-    ln.vectorPaths = [{ windingRule: 'NONE', data: 'M 0 0 L 18 0' }];
-    rc.resize(10, 5);
-    o.appendChild(ln); ln.x = 6; ln.y = pos === 'top' ? 16 : 8;
-    o.appendChild(rc); rc.x = 10; rc.y = pos === 'top' ? 8 : 11;
-  }
-  ln.strokeWeight = 1.5; ln.strokeCap = 'NONE';
-  parent.appendChild(o);
-  const g = figma.group([o], parent);
-  g.name = 'Freeflow · Align ' + name;
-  spd(g, TIP_KEY, JSON.stringify(Object.assign({ row: 2, icon: 1 }, data)));
-  tbRestyle(g, on);
-  return g;
-}
+
 // Restyle one toolbar option in place (no rebuild).
 function tbRestyle(g, on) {
   const inner = alive(g) && g.children[0];
@@ -2209,18 +2215,19 @@ function tbRestyle(g, on) {
   if (k.type === 'VECTOR' || k.type === 'RECTANGLE') {
     inner.fills = on ? [{ type: 'SOLID', color: UI_BRAND }] : [];
     inner.children.forEach(c => {
-      if (c.type === 'VECTOR') c.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.7 }];
-      else if (c.type === 'RECTANGLE') c.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.7 }];
+      if (c.type === 'VECTOR') c.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.72 }];
+      else if (c.type === 'RECTANGLE') c.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.72 }];
     });
   } else if (k.type === 'TEXT') {
     inner.fills = on ? [{ type: 'SOLID', color: UI_BRAND }] : [];
-    k.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.85 }];
+    k.fills = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.88 }];
   } else {
-    k.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.2 }];
+    k.strokes = [{ type: 'SOLID', color: WHITE, opacity: on ? 1 : 0.22 }];
     k.strokeWeight = on ? 2 : 1;
   }
 }
-// The black bar behind the toolbar options (dividers between groups of options).
+
+// Single-row dark floating bar matching Figma's native On-canvas Action Bar.
 function tbLayout(parent, items, breaks) {
   const PAD = 4, GAP = 2, DIV = 9;
   let w = PAD;
@@ -2231,52 +2238,108 @@ function tbLayout(parent, items, breaks) {
   bar.resize(w, 32);
   bar.cornerRadius = 8;
   bar.fills = [{ type: 'SOLID', color: TB_BG }];
-  bar.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.25 }, offset: { x: 0, y: 2 }, radius: 8, spread: 0, visible: true, blendMode: 'NORMAL' }];
+  bar.strokes = [{ type: 'SOLID', color: WHITE, opacity: 0.12 }];
+  bar.strokeWeight = 1;
+  bar.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 0.36 }, offset: { x: 0, y: 4 }, radius: 14, spread: 0, visible: true, blendMode: 'NORMAL' }];
   breaks.forEach(i => { const ln = figma.createRectangle(); ln.resize(1, 16); ln.x = xs[i] - DIV / 2 - 0.5; ln.y = 8; ln.fills = [{ type: 'SOLID', color: TB_DIV }]; bar.appendChild(ln); });
   parent.appendChild(bar);
   const bg = figma.group([bar], parent);
-  bg.name = 'Freeflow · Toolbar';
+  bg.name = 'Freeflow · Action Bar';
   spd(bg, TIP_KEY, JSON.stringify({ row: 'bar' }));
   const idx = Math.min(...items.map(g => parent.children.indexOf(g)));
   parent.insertChild(idx, bg);   // under the options
   return { bg, xs, w, items };
 }
 
-async function showTipInner(c) {
+async function showTipInner(c, keepMenu) {
   const d = alive(c) ? readData(c) : null;
   if (!d) return;
+  const menu = keepMenu ? tipOpenMenu : null;
   const lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   const hasLabel = alive(lab);
   const st = Object.assign({}, DEFAULTS, d.style);
   const current = hasLabel ? (st.labelStyle === 'block' ? 'block' : 'chip') : '';
-  const sig = 'line|' + c.id + '|' + current + '|' + (st.tone || '') + '|' + !!st.dashed + '|' + (st.labelPos || 'center');
+  const activePreset = matchConnectorPreset(st, presets);
+  const sig = 'bar|' + c.id + '|' + current + '|' + (st.color || '') + '|' + !!st.dashed + '|' + (activePreset ? activePreset.id : '') + '|' + (menu || '');
   if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { tipLabel = hasLabel ? lab : null; positionTip(); return; }
   await removeTip();
-  await figma.loadFontAsync(LABEL_FONT);
+  tipOpenMenu = menu;
+  await ensureFontLoaded(LABEL_FONT);
   const parent = hasLabel ? lab.parent : c.parent;
-  const pills = [['chip', 'Chip'], ['block', 'Block statement'], ['diamond', 'Diamond statement']]
-    .map(([val, name]) => tipPill(parent, name, val === current, { c: c.id, style: val, cur: current }));
-  const cur = (st.tone || '').toUpperCase();
-  const items = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, cur === hex, { c: c.id, color: hex }));
-  items.push(tbLineSeg(parent, false, !st.dashed, { c: c.id, dashed: false }));
-  items.push(tbLineSeg(parent, true, !!st.dashed, { c: c.id, dashed: true }));
-  const bars = [tbLayout(parent, items, [FLOW_COLORS.length])];
-  // Row 3 (only when the line has a chip): where the chip sits relative to the line.
-  if (current === 'chip') {
-    const pos = st.labelPos || 'center';
-    const al = ALIGN_OPTS.map(([v, name]) => tbAlignSeg(parent, v, name, v === pos, { c: c.id, pos: v }));
-    bars.push(tbLayout(parent, al, [3]));
+  const bars = [];
+
+  // Optional secondary Popover bar rendered cleanly ABOVE the primary single-row Action Bar
+  if (menu === 'preset') {
+    const pItems = (presets || []).map(p => tbActionBtn(parent, {
+      name: p.name,
+      label: p.name,
+      lineHex: p.color,
+      dashed: !!p.dashed,
+      active: activePreset && activePreset.id === p.id
+    }, { c: c.id, presetId: p.id }));
+    if (pItems.length) bars.push(tbLayout(parent, pItems, []));
+  } else if (menu === 'color') {
+    const curHex = String(st.color || st.tone || '').toUpperCase();
+    const cItems = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, curHex === hex, { c: c.id, color: hex }));
+    cItems.push(tbLineSeg(parent, false, !st.dashed, { c: c.id, dashed: false }));
+    cItems.push(tbLineSeg(parent, true, !!st.dashed, { c: c.id, dashed: true }));
+    bars.push(tbLayout(parent, cItems, [FLOW_COLORS.length]));
+  } else if (menu === 'type') {
+    const tItems = [
+      tbActionBtn(parent, { name: 'Label', label: LABEL_TYPE_NAMES.chip, active: current === 'chip' }, { c: c.id, style: 'chip' }),
+      tbActionBtn(parent, { name: 'Condition', label: LABEL_TYPE_NAMES.block, active: current === 'block' }, { c: c.id, style: 'block' }),
+      tbActionBtn(parent, { name: 'Branch', label: LABEL_TYPE_NAMES.diamond, active: false }, { c: c.id, style: 'diamond' })
+    ];
+    const breaks = [];
+    if (hasLabel) {
+      breaks.push(tItems.length);
+      tItems.push(tbActionBtn(parent, { name: 'Remove', label: 'Remove', danger: true }, { c: c.id, removeLabel: true }));
+    }
+    bars.push(tbLayout(parent, tItems, breaks));
   }
-  tipNodes = pills.slice();
+
+  // Primary single-row Action Bar: [ Preset ▾ ] | [ ● ▾ ] | [ + Label / Label ▾ ]
+  const primaryItems = [
+    tbActionBtn(parent, {
+      name: 'Preset',
+      label: activePreset ? activePreset.name : 'Preset',
+      lineHex: st.color || '#FF9500',
+      dashed: !!st.dashed,
+      caret: true,
+      open: menu === 'preset'
+    }, { c: c.id, toggleMenu: 'preset' }),
+    tbActionBtn(parent, {
+      name: 'Color',
+      dotHex: st.color || '#FF9500',
+      caret: true,
+      padL: 7,
+      padR: 7,
+      open: menu === 'color'
+    }, { c: c.id, toggleMenu: 'color' }),
+    hasLabel
+      ? tbActionBtn(parent, {
+          name: 'Type',
+          label: LABEL_TYPE_NAMES[current] || 'Label',
+          caret: true,
+          open: menu === 'type'
+        }, { c: c.id, toggleMenu: 'type' })
+      : tbActionBtn(parent, {
+          name: 'Add Label',
+          label: '+ Label'
+        }, { c: c.id, style: 'chip' })
+  ];
+  bars.push(tbLayout(parent, primaryItems, [1, 2]));
+
+  tipNodes = [];
   bars.forEach(b => { tipNodes.push(b.bg); tipNodes.push(...b.items); });
   tipIds = new Set(tipNodes.map(g => g.id));
-  tipLayout = { pills, bars }; tipSig = sig;
+  tipLayout = { pills: [], bars }; tipSig = sig;
   tipConnector = c; tipDiamond = null;
   tipLabel = hasLabel ? lab : null;
   positionTip();
 }
 
-// Diamond (or its block) selected → black color bar above the block.
+// Diamond (or its block) selected → compact single-row color bar above the card.
 async function showDiamondTip(dia) {
   if (tipBusy) return;
   tipBusy = true;
@@ -2285,7 +2348,7 @@ async function showDiamondTip(dia) {
     const sig = 'dia|' + dia.id + '|' + (info.tone || '');
     if (tipNodes.length && tipNodes.every(alive) && tipSig === sig) { positionTip(); return; }
     await removeTip();
-    await figma.loadFontAsync(LABEL_FONT);
+    await ensureFontLoaded(LABEL_FONT);
     const parent = dia.parent;
     const cur = (info.tone || '').toUpperCase();
     const items = FLOW_COLORS.map(([name, hex]) => tbSwatch(parent, name, hex, cur === hex, { dia: dia.id, color: hex }));
@@ -2299,12 +2362,12 @@ async function showDiamondTip(dia) {
   } finally { tipBusy = false; sweepTips(); }
 }
 
-// After a color / dotted change: update the open options so they stay open.
+// After a diamond color change, update swatches in place; for connectors, rebuild cleanly.
 async function refreshToolbar() {
   if (!tipNodes.length || !tipNodes.every(alive) || !tipLayout) return false;
-  await figma.loadFontAsync(LABEL_FONT);
-  const items = [].concat(...tipLayout.bars.map(b => b.items));
+  await ensureFontLoaded(LABEL_FONT);
   if (tipDiamond) {
+    const items = [].concat(...tipLayout.bars.map(b => b.items));
     let info = {}; try { info = JSON.parse(gpd(tipDiamond, DIAMOND_KEY)); } catch (e) { /* none */ }
     const cur = (info.tone || '').toUpperCase();
     items.forEach(g => tbRestyle(g, tipData(g).color === cur));
@@ -2312,35 +2375,21 @@ async function refreshToolbar() {
     return true;
   }
   if (!alive(tipConnector)) return false;
-  const d = readData(tipConnector); if (!d) return false;
-  const st = Object.assign({}, DEFAULTS, d.style);
-  const cur = (st.tone || '').toUpperCase();
-  items.forEach(g => {
-    const td = tipData(g);
-    if (td.color) tbRestyle(g, td.color === cur);
-    else if (td.dashed !== undefined) tbRestyle(g, td.dashed === !!st.dashed);
-    else if (td.pos) tbRestyle(g, td.pos === (st.labelPos || 'center'));
-  });
-  const current = tipLayout.pills.length ? (tipData(tipLayout.pills[0]).cur || '') : '';
-  tipSig = 'line|' + tipConnector.id + '|' + current + '|' + (st.tone || '') + '|' + !!st.dashed + '|' + (st.labelPos || 'center');
-  positionTip();
+  await showTip(tipConnector, false);
   return true;
 }
 
-// Pills on top, black toolbars stacked under them, all on one center line. Right of the
-// label, or centered above the line; for a diamond, the bar sits above its block.
+// Centered cleanly ABOVE the label (or above the visible line point) so neighboring screens stay unobstructed.
 function positionTip() {
   if (!tipNodes.length || !tipNodes.every(alive) || !tipLayout) return;
-  const GAP = 4;
-  const pills = tipLayout.pills, bars = tipLayout.bars;
-  const pw = pills.reduce((w, g) => w + g.width, 0) + GAP * Math.max(0, pills.length - 1);
-  const ph = pills.reduce((h, g) => Math.max(h, g.height), 0);
-  const totalH = (pills.length ? ph + GAP : 0) + bars.reduce((h, b) => h + b.bg.height, 0) + GAP * Math.max(0, bars.length - 1);
-  let left, top, parent, centered;
+  const GAP = 6;
+  const bars = tipLayout.bars;
+  const totalH = bars.reduce((h, b) => h + b.bg.height, 0) + GAP * Math.max(0, bars.length - 1);
+  let cx, top, parent;
   if (alive(tipLabel)) {
     parent = tipLabel.parent;
-    if (tipDiamond) { centered = true; left = tipLabel.x + tipLabel.width / 2; top = tipLabel.y - totalH - 8; }
-    else { centered = false; left = tipLabel.x + tipLabel.width + 8; top = tipLabel.y + tipLabel.height / 2 - totalH / 2; }
+    cx = tipLabel.x + tipLabel.width / 2;
+    top = tipLabel.y - totalH - 10;
   } else if (alive(tipConnector)) {
     const d = readData(tipConnector);
     if (!d || !d.mid) return;
@@ -2348,17 +2397,11 @@ function positionTip() {
     const off = parentOffset(parent);
     const at = pointOnLineInView(d);
     tipAt = { x: at.x, y: at.y };
-    centered = true; left = at.x - off.x; top = at.y - off.y - totalH - 10;   // above the line
+    cx = at.x - off.x;
+    top = at.y - off.y - totalH - 10;
   } else return;
   tipNodes.forEach(g => { if (g.parent !== parent) parent.appendChild(g); });
-  const rowW = Math.max(pw, ...bars.map(b => b.w));
-  const cx = centered ? left : left + rowW / 2;
   let y = Math.round(top);
-  if (pills.length) {
-    let x = Math.round(cx - pw / 2);
-    pills.forEach(g => { g.x = x; g.y = Math.round(y + (ph - g.height) / 2); x += Math.round(g.width + GAP); });
-    y += Math.round(ph + GAP);
-  }
   bars.forEach(b => {
     const bx = Math.round(cx - b.w / 2);
     b.bg.x = bx; b.bg.y = y;
@@ -3404,6 +3447,69 @@ async function onSelectionChange(snapshot) {
       lastSelIds = figma.currentPage.selection.map(n => n.id);
       return;
     }
+    if (choice && choice.toggleMenu) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      if (alive(conn)) {
+        tipOpenMenu = (tipOpenMenu === choice.toggleMenu) ? null : choice.toggleMenu;
+        await showTip(conn, true);
+        figma.currentPage.selection = [conn];
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.presetId) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const p = presets.find(x => x.id === choice.presetId);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd && p) {
+        const hex = String(p.color || '').toUpperCase();
+        const patch = {
+          color: p.color,
+          tone: FLOW_COLORS.some(([, h]) => h === hex) ? hex : '',
+          dashed: !!p.dashed,
+          path: p.path,
+          startCap: p.startCap,
+          endCap: p.endCap,
+          width: p.width,
+          radius: p.radius,
+          routing: p.routing || 'direct',
+          layerOrder: p.layerOrder || 'behind'
+        };
+        cd.style = Object.assign({}, DEFAULTS, cd.style, patch);
+        writeData(conn, cd);
+        settings = Object.assign({}, DEFAULTS, settings, patch, { auto: autoConnect, mode: 'chain' });
+        figma.clientStorage.setAsync('settings', settings).catch(() => {});
+        try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
+    if (choice && choice.removeLabel) {
+      cancelTipRemoval();
+      const conn = await figma.getNodeByIdAsync(choice.c);
+      const cd = alive(conn) ? readData(conn) : null;
+      if (cd) {
+        cd.label = '';
+        delete cd.labelSynced;
+        delete cd.userMovedLabel;
+        delete cd.labelT;
+        writeData(conn, cd);
+        await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
+        figma.currentPage.selection = [conn];
+        postState();
+      }
+      lastSelIds = figma.currentPage.selection.map(n => n.id);
+      return;
+    }
     if (choice && (choice.color || choice.pos || choice.dashed !== undefined)) {
       cancelTipRemoval();
       const conn = await figma.getNodeByIdAsync(choice.c);
@@ -3420,12 +3526,14 @@ async function onSelectionChange(snapshot) {
           if (choice.color) { settings.tone = choice.color; settings.color = choice.color; }
           if (choice.dashed !== undefined) settings.dashed = choice.dashed;
           figma.clientStorage.setAsync('settings', settings).catch(() => {});
-          try { figma.ui.postMessage({ type: 'init', settings }); } catch (e) { /* ignore */ }
+          try { figma.ui.postMessage({ type: 'init', settings, presets }); } catch (e) { /* ignore */ }
         }
         await draw(conn);
+        tipOpenMenu = null;
+        await showTip(conn, false);
         figma.currentPage.selection = [conn];   // keep the line selected
+        postState();
       }
-      if (!(cd && await refreshToolbar())) await removeTip();   // toolbar stays open, highlight moves
       lastSelIds = figma.currentPage.selection.map(n => n.id);
       return;
     }
@@ -3786,7 +3894,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '18';
+const ENGINE_VERSION = '19';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

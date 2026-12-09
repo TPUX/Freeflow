@@ -353,3 +353,21 @@ test('UI Build: compileTokensCsv emits valid CSS variables from ui/tokens.csv', 
     assert.equal(opens, closes, `unbalanced parens in: ${line}`);
   }
 });
+
+test('CanvasActionBar: matchConnectorPreset and LABEL_TYPE_NAMES align with UI v4 spec', () => {
+  const src = fs.readFileSync(path.join(root, 'src/05-canvas-widgets.js'), 'utf8');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(src + '\n;this.__exports = { matchConnectorPreset, LABEL_TYPE_NAMES };', ctx);
+  const { matchConnectorPreset, LABEL_TYPE_NAMES } = ctx.__exports;
+
+  assert.equal(LABEL_TYPE_NAMES.chip, 'Label');
+  assert.equal(LABEL_TYPE_NAMES.block, 'Condition');
+  assert.equal(LABEL_TYPE_NAMES.diamond, 'Branch');
+
+  const list = [
+    { id: 'primary', name: 'Primary', color: '#FF9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }
+  ];
+  assert.equal(matchConnectorPreset({ color: '#ff9500', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, list)?.id, 'primary');
+  assert.equal(matchConnectorPreset({ color: '#34C759', dashed: false, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, list), null);
+});
