@@ -132,7 +132,6 @@ async function draw(v) {
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
-  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
 
   // Option B ("Subway Tunnel") split-Z rendering:
   // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
@@ -253,7 +252,7 @@ async function draw(v) {
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
-  await placeLabel(v, d, labelMid, labelDir, s, labelGapW);
+  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -306,7 +305,10 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s, labelGapW) {
+async function placeLabel(v, d, mid, dir, s, labelAnchor) {
+  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
+  const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
+  const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
   let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
@@ -442,6 +444,11 @@ async function placeLabel(v, d, mid, dir, s, labelGapW) {
     else if (pos === 'right') cx += bw / 2 + gap;
     else if (pos === 'top') cy -= bh / 2 + gap;
     else if (pos === 'bottom') cy += bh / 2 + gap;
+  }
+  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap (never invading adjacent screens),
+  // while still honoring manual drags (d.keepLabel).
+  if (want === 'chip' && !d.keepLabel) {
+    cx = clampLabelXToGap(cx, bw, labelGapLeft, labelGapRight, 8);
   }
   // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
   // left of the line → right-aligned (the edge near the line stays put as the text changes).

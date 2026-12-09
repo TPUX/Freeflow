@@ -95,7 +95,7 @@ const DEFAULT_PRESETS = [
   { id: 'subtle', name: 'Subtle', color: '#9EA3AB', dashed: true, path: 'elbow', startCap: 'CIRCLE_FILLED', endCap: 'ARROW_LINES', width: 1.5, radius: 8, routing: 'direct', layerOrder: 'behind', builtIn: true }
 ];
 let presets = DEFAULT_PRESETS.slice();
-const RENDER_VERSION = 19;   // 19: 4px CAD crossing gap + adaptive gap-width chip wrapping (12px radius, no truncation)
+const RENDER_VERSION = 20;   // 20: clamp auto-placed chip labels strictly inside inter-frame gaps
 const SAFE_CAPS = ['NONE', 'ROUND', 'SQUARE', 'ARROW_LINES', 'ARROW_EQUILATERAL'];
 
 // === MODULE: src/02-store.js ===
@@ -859,7 +859,8 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
   const best = visible
     .filter(g => g.len >= maxLen - 12)
     .sort((x, y) => x.dist - y.dist)[0];
-  // Compute horizontal corridor width between nearest left/right frames at best.y
+  // Compute horizontal corridor bounds between nearest left/right frames at best.y
+  let gapLeft = null, gapRight = null;
   let gapWidth = (best.dir && Math.abs(best.dir.x) >= Math.abs(best.dir.y)) ? best.len : 0;
   if (frameBoxes && frameBoxes.length) {
     let leftEdge = -Infinity, rightEdge = Infinity;
@@ -870,17 +871,29 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
       if (R.x >= best.x - 2 && R.x < rightEdge) rightEdge = R.x;
     }
     if (isFinite(leftEdge) && isFinite(rightEdge) && rightEdge > leftEdge) {
+      gapLeft = leftEdge;
+      gapRight = rightEdge;
       gapWidth = rightEdge - leftEdge;
     }
   }
-  return { x: best.x, y: best.y, dir: best.dir, gapWidth };
+  return { x: best.x, y: best.y, dir: best.dir, gapWidth, gapLeft, gapRight };
 }
 
 // Pure helper: adaptive max width for Chip labels based on inter-frame gap width.
 // Keeps labels inside narrow gaps without colliding with adjacent screens, while staying generous in wide gaps.
 function computeChipMaxWidth(gapWidth) {
   if (!gapWidth || !isFinite(gapWidth) || gapWidth <= 0) return 180;
-  return Math.round(Math.max(120, Math.min(200, gapWidth - 24)));
+  return Math.round(Math.max(96, Math.min(200, gapWidth - 16)));
+}
+
+// Pure helper: clamp an auto-placed Chip's center X so it never invades adjacent frames.
+function clampLabelXToGap(cx, labelWidth, gapLeft, gapRight, pad) {
+  if (gapLeft == null || gapRight == null || gapRight <= gapLeft) return cx;
+  const p = pad != null ? pad : 8;
+  const minCx = gapLeft + p + labelWidth / 2;
+  const maxCx = gapRight - p - labelWidth / 2;
+  if (minCx > maxCx) return (gapLeft + gapRight) / 2;
+  return Math.max(minCx, Math.min(maxCx, cx));
 }
 
 // Pure CAD-style crossing break helper:
@@ -1124,7 +1137,6 @@ async function draw(v) {
     : null;
   const labelMid = labelAnchor ? { x: labelAnchor.x, y: labelAnchor.y } : g.mid;
   const labelDir = labelAnchor ? labelAnchor.dir : g.midDir;
-  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
 
   // Option B ("Subway Tunnel") split-Z rendering:
   // Inner-frame entry/exit stubs sit on Front layer so nested elements & arrowheads are always visible,
@@ -1245,7 +1257,7 @@ async function draw(v) {
   if (pendingIds.size > before) {
     try { schedule(); } catch (e) { /* ignore */ }
   }
-  await placeLabel(v, d, labelMid, labelDir, s, labelGapW);
+  await placeLabel(v, d, labelMid, labelDir, s, labelAnchor);
   if (isDiamond(b)) { let di = {}; try { di = JSON.parse(gpd(b, DIAMOND_KEY)); } catch (e) { /* none */ } if (!di.tone) { setPaints(b, 'strokes', [{ type: 'SOLID', color: IF_STROKE }]); setPaints(b, 'fills', [{ type: 'SOLID', color: BLOCK_FILL }]); } }   // diamonds stay yellow unless given their own color
   if (tipConnector && tipConnector.id === v.id) positionTip();
   return true;
@@ -1298,7 +1310,10 @@ async function syncOverlaySegment(v, d, key, segPts, startCap, endCap, s, w) {
 }
 
 // Labels are hug-content auto-layout frames, so you can edit the text right on the canvas.
-async function placeLabel(v, d, mid, dir, s, labelGapW) {
+async function placeLabel(v, d, mid, dir, s, labelAnchor) {
+  const labelGapW = labelAnchor ? labelAnchor.gapWidth : 0;
+  const labelGapLeft = labelAnchor ? labelAnchor.gapLeft : null;
+  const labelGapRight = labelAnchor ? labelAnchor.gapRight : null;
   let lab = d.labelId ? await figma.getNodeByIdAsync(d.labelId) : null;
   if (!alive(lab)) lab = null;
 
@@ -1434,6 +1449,11 @@ async function placeLabel(v, d, mid, dir, s, labelGapW) {
     else if (pos === 'right') cx += bw / 2 + gap;
     else if (pos === 'top') cy -= bh / 2 + gap;
     else if (pos === 'bottom') cy += bh / 2 + gap;
+  }
+  // Keep auto-placed Chip labels strictly inside the inter-frame dark gap (never invading adjacent screens),
+  // while still honoring manual drags (d.keepLabel).
+  if (want === 'chip' && !d.keepLabel) {
+    cx = clampLabelXToGap(cx, bw, labelGapLeft, labelGapRight, 8);
   }
   // Align the chip's text to the line: right of the line → left-aligned, centered → centered,
   // left of the line → right-aligned (the edge near the line stays put as the text changes).
@@ -3295,7 +3315,7 @@ if (!FREEFLOW_API) init().catch(err => { console.error(err); figma.closePlugin('
 return FreeflowAPI;
 }
 
-const ENGINE_VERSION = '10';
+const ENGINE_VERSION = '11';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

@@ -607,7 +607,8 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
   const best = visible
     .filter(g => g.len >= maxLen - 12)
     .sort((x, y) => x.dist - y.dist)[0];
-  // Compute horizontal corridor width between nearest left/right frames at best.y
+  // Compute horizontal corridor bounds between nearest left/right frames at best.y
+  let gapLeft = null, gapRight = null;
   let gapWidth = (best.dir && Math.abs(best.dir.x) >= Math.abs(best.dir.y)) ? best.len : 0;
   if (frameBoxes && frameBoxes.length) {
     let leftEdge = -Infinity, rightEdge = Infinity;
@@ -618,17 +619,29 @@ function pickVisibleLabelPoint(pts, frameBoxes) {
       if (R.x >= best.x - 2 && R.x < rightEdge) rightEdge = R.x;
     }
     if (isFinite(leftEdge) && isFinite(rightEdge) && rightEdge > leftEdge) {
+      gapLeft = leftEdge;
+      gapRight = rightEdge;
       gapWidth = rightEdge - leftEdge;
     }
   }
-  return { x: best.x, y: best.y, dir: best.dir, gapWidth };
+  return { x: best.x, y: best.y, dir: best.dir, gapWidth, gapLeft, gapRight };
 }
 
 // Pure helper: adaptive max width for Chip labels based on inter-frame gap width.
 // Keeps labels inside narrow gaps without colliding with adjacent screens, while staying generous in wide gaps.
 function computeChipMaxWidth(gapWidth) {
   if (!gapWidth || !isFinite(gapWidth) || gapWidth <= 0) return 180;
-  return Math.round(Math.max(120, Math.min(200, gapWidth - 24)));
+  return Math.round(Math.max(96, Math.min(200, gapWidth - 16)));
+}
+
+// Pure helper: clamp an auto-placed Chip's center X so it never invades adjacent frames.
+function clampLabelXToGap(cx, labelWidth, gapLeft, gapRight, pad) {
+  if (gapLeft == null || gapRight == null || gapRight <= gapLeft) return cx;
+  const p = pad != null ? pad : 8;
+  const minCx = gapLeft + p + labelWidth / 2;
+  const maxCx = gapRight - p - labelWidth / 2;
+  if (minCx > maxCx) return (gapLeft + gapRight) / 2;
+  return Math.max(minCx, Math.min(maxCx, cx));
 }
 
 // Pure CAD-style crossing break helper:

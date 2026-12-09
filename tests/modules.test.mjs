@@ -12,7 +12,7 @@ function loadRoutingModule() {
   const src = fs.readFileSync(path.join(root, 'src/03-routing.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth };', ctx);
+  vm.runInContext(src + '\n;this.__exports = { route, resolveSides, splitTunnelSegments, pickVisibleLabelPoint, computeHorizontalPitch, computeVerticalStemPitch, buildElbowNetworkWithGaps, computeChipMaxWidth, clampLabelXToGap };', ctx);
   return ctx.__exports;
 }
 
@@ -235,10 +235,16 @@ test('RoutingModule: buildElbowNetworkWithGaps breaks vertical segments at horiz
   assert.equal(net.vertices[4].cornerRadius, 8);
 });
 
-test('RoutingModule: computeChipMaxWidth adapts to inter-frame gap width within [120, 200]', () => {
-  const { computeChipMaxWidth } = loadRoutingModule();
+test('RoutingModule: computeChipMaxWidth and clampLabelXToGap keep labels strictly inside inter-frame gaps', () => {
+  const { computeChipMaxWidth, clampLabelXToGap } = loadRoutingModule();
   assert.equal(computeChipMaxWidth(0), 180);     // fallback when no surrounding frames
-  assert.equal(computeChipMaxWidth(100), 120);   // narrow gap clamped to 120px floor
-  assert.equal(computeChipMaxWidth(164), 140);   // 164 - 24 = 140px
+  assert.equal(computeChipMaxWidth(100), 96);    // narrow gap clamped to 96px floor
+  assert.equal(computeChipMaxWidth(164), 148);   // 164 - 16 = 148px
   assert.equal(computeChipMaxWidth(320), 200);   // wide gap capped at 200px ceiling
+
+  // Gap [300, 465] (width 165), label width 148, pad 8 -> minCx = 300+8+74=382, maxCx = 465-8-74=383
+  assert.equal(clampLabelXToGap(320, 148, 300, 465, 8), 382); // pushed right out of left frame
+  assert.equal(clampLabelXToGap(450, 148, 300, 465, 8), 383); // pushed left out of right frame
+  // Label wider than gap -> centered in gap
+  assert.equal(clampLabelXToGap(320, 160, 300, 465, 8), 382.5);
 });
