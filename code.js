@@ -1969,8 +1969,9 @@ const ConnectorGeometry = {
       verts: g.verts,
       segs: g.segs,
       sides: g.sides,
-      o0: s._o0 || 0,
-      o3: s._o3 || 0,
+      // Slot offsets only: a manual endOffset is stored separately, so peers never re-slot against it.
+      o0: Number(slotAOff) || 0,
+      o3: Number(slotBOff) || 0,
       putMainInFront,
       mainVerts,
       mainBox,

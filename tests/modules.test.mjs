@@ -864,3 +864,17 @@ test('CanvasRenderer Seam: projecting a flipped vector restores its positive axi
   assert.equal(sy, 1);
   assert.equal(y + sy * 61.5, -1530);
 });
+
+test('ConnectorGeometry Seam: a manual landing slide does not change the slot offset peers compare against', () => {
+  const { ConnectorGeometry } = loadRoutingModule();
+  const spec = {
+    A: { x: 0, y: 0, w: 100, h: 100 }, B: { x: 400, y: 200, w: 100, h: 600 },
+    style: { path: 'elbow', startSide: 'right', endSide: 'left', width: 2, radius: 8, routing: 'direct', layerOrder: 'behind' },
+    frameObstacles: [], others: [], slotAOff: 0, slotBOff: -4
+  };
+  const slid = ConnectorGeometry.computeLayout({ ...spec, endOffset: -271 });
+  // The landing point really moved, but the shared slot stays where the side's slot order put it.
+  assert.equal(slid.endOffset, -271);
+  assert.equal(slid.o3, -4);
+  assert.equal(slid.o0, 0);
+});
