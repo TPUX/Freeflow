@@ -1,166 +1,625 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <style>
   :root {
-    --bg: var(--figma-color-bg, #fff);
-    --bg2: var(--figma-color-bg-secondary, #f5f5f5);
-    --hover: var(--figma-color-bg-hover, #f0f0f0);
-    --text: var(--figma-color-text, #222);
-    --muted: var(--figma-color-text-secondary, #777);
-    --border: var(--figma-color-border, #e6e6e6);
+    --bg: var(--figma-color-bg, #2c2c2c);
+    --bg-sec: var(--figma-color-bg-secondary, #383838);
+    --bg-hover: var(--figma-color-bg-hover, #444444);
+    --bg-selected: var(--figma-color-bg-selected, rgba(13, 153, 255, 0.16));
+    --text: var(--figma-color-text, #ffffff);
+    --text-sec: var(--figma-color-text-secondary, rgba(255, 255, 255, 0.7));
+    --text-ter: var(--figma-color-text-tertiary, rgba(255, 255, 255, 0.45));
+    --border: var(--figma-color-border, #444444);
+    --border-strong: var(--figma-color-border-strong, #5c5c5c);
     --brand: var(--figma-color-bg-brand, #0d99ff);
-    --onbrand: var(--figma-color-text-onbrand, #fff);
-    --danger: var(--figma-color-text-danger, #e03e1a);
+    --brand-hover: var(--figma-color-bg-brand-hover, #007be5);
+    --onbrand: var(--figma-color-text-onbrand, #ffffff);
+    --success: #34c759;
+    --r: 5px;
+    --ctrl-h: 26px;
   }
+
   * { box-sizing: border-box; }
   html, body { margin: 0; overflow: hidden; }
-  body { font: 11px/1.3 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); }
-  #app { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  header { display: flex; align-items: center; gap: 6px; height: 24px; }
-  h1 { font-size: 12px; font-weight: 600; margin: 0; flex: 1; }
-  .pill { background: var(--bg2); border-radius: 8px; padding: 1px 6px; color: var(--muted); }
-  .icon { width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; display: grid; place-items: center; padding: 0; }
-  .icon:hover { background: var(--hover); }
-  .icon svg { width: 14px; height: 14px; }
-  .icon.brand { color: var(--brand); }
-  #autoToggle { width: auto; padding: 0 6px; gap: 4px; grid-auto-flow: column; font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); height: 20px; }
-  #autoToggle.on { color: var(--text); }
-  #linkBtn { width: auto; padding: 0 6px; font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); height: 20px; }
-  #linkBtn.on { color: var(--onbrand); background: var(--brand); border-color: var(--brand); }
-  #collapse svg { transition: transform .15s; }
-  .collapsed #collapse svg { transform: rotate(180deg); }
+  body {
+    font: 11px/16px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  #app { display: flex; flex-direction: column; width: 288px; }
+
+  /* Header / Mode Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mode-seg {
+    display: flex;
+    background: var(--bg-sec);
+    border-radius: var(--r);
+    padding: 2px;
+    gap: 2px;
+  }
+  .mode-seg button {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 3.5px;
+    background: transparent;
+    color: var(--text-sec);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .12s, color .12s;
+  }
+  .mode-seg button:hover { color: var(--text); }
+  .mode-seg button.on {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+  .dot-live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-ter);
+    flex: none;
+  }
+  .mode-seg button.on .dot-live { background: var(--success); }
+
+  .pick-btn {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-sec);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background .12s, border-color .12s, color .12s;
+    white-space: nowrap;
+  }
+  .pick-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .pick-btn.hint {
+    border-color: var(--brand);
+    color: var(--brand);
+    background: var(--bg-selected);
+  }
+  .pick-btn.armed {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: var(--onbrand);
+  }
+  .pick-btn svg { width: 12px; height: 12px; flex: none; }
+
+  .spacer { flex: 1; }
+  .count-pill {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--bg-sec);
+    color: var(--text-sec);
+    font: 500 10px/20px Inter, sans-serif;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: var(--r);
+    background: transparent;
+    color: var(--text-sec);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    flex: none;
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .icon-btn svg { width: 14px; height: 14px; transition: transform .15s; }
+  .collapsed .icon-btn svg { transform: rotate(180deg); }
   .collapsed .body { display: none; }
-  .collapsed #miniConnect { display: grid; }
-  #miniConnect { display: none; }
-  .body { display: flex; flex-direction: column; gap: 6px; }
-  .status { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row { display: flex; gap: 4px; align-items: center; }
+
+  /* Status Strip */
+  .status-strip {
+    padding: 6px 12px;
+    background: var(--bg-sec);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-sec);
+    font-size: 11px;
+    line-height: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .status-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-strip.armed {
+    background: var(--bg-selected);
+    color: var(--text);
+  }
+  .cancel-arm {
+    border: 0;
+    background: transparent;
+    color: var(--brand);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 3px;
+    flex: none;
+  }
+  .cancel-arm:hover { background: var(--bg-hover); }
+
+  /* Sections */
+  .section {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .section:last-child { border-bottom: 0; }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sec-title {
+    font: 500 11px/14px Inter, sans-serif;
+    color: var(--text-sec);
+  }
+  .ghost-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-sec);
+    font: 500 11px/1 Inter, sans-serif;
+    padding: 3px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .ghost-btn:hover { background: var(--bg-hover); color: var(--text); }
+
+  .row { display: flex; align-items: center; gap: 8px; }
   .row > * { min-width: 0; }
   .grow { flex: 1; }
-  .seg { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; height: 24px; }
-  .seg button { flex: 1; border: 0; background: transparent; color: var(--text); padding: 0 4px; cursor: pointer; font: inherit; display: grid; place-items: center; }
-  .seg button + button { border-left: 1px solid var(--border); }
-  .seg button.on { background: var(--brand); color: var(--onbrand); }
-  .seg svg { width: 20px; height: 12px; }
-  select, input[type=text], input[type=number] {
-    height: 24px; border: 1px solid var(--border); border-radius: 5px;
-    background: var(--bg); color: var(--text); padding: 0 4px; font: inherit; width: 100%;
+
+  /* Presets */
+  .presets-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
   }
-  input:focus, select:focus { outline: 1px solid var(--brand); border-color: var(--brand); }
-  input:disabled { opacity: .5; }
-  .num { position: relative; flex: 1; }
-  .num i { position: absolute; left: 5px; top: 5px; font-style: normal; color: var(--muted); pointer-events: none; }
-  .num input { padding-left: 15px; }
-  .color { display: flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 5px; padding: 0 3px; height: 24px; flex: 1.5; }
-  .color input[type=color] { width: 16px; height: 16px; border: 0; padding: 0; background: none; cursor: pointer; flex: none; }
-  .color input[type=text] { border: 0; height: 20px; padding: 0; }
-  .check { display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; white-space: nowrap; }
-  .check input { margin: 0; }
-  .btn { height: 26px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; cursor: pointer; flex: 1; padding: 0 4px; }
-  .btn:hover { background: var(--hover); }
-  .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--onbrand); font-weight: 600; }
-  .btn.danger { color: var(--danger); }
-  .sides { display: flex; gap: 8px; align-items: center; }
-  .sidegrp { flex: 1; display: flex; align-items: center; gap: 6px; }
-  .sidegrp > span { color: var(--muted); width: 28px; }
-  .pick { position: relative; width: 34px; height: 30px; flex: none; }
-  .pick .box { position: absolute; left: 9px; top: 7px; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 2px; }
-  .pick button { position: absolute; width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; background: var(--border); cursor: pointer; }
-  .pick button:hover { background: var(--muted); }
-  .pick button.on { background: var(--brand); }
-  .pick [data-v=top] { left: 12px; top: 0; }
-  .pick [data-v=bottom] { left: 12px; top: 20px; }
-  .pick [data-v=left] { left: 2px; top: 10px; }
-  .pick [data-v=right] { left: 22px; top: 10px; }
-  .pick [data-v=auto] { left: 12px; top: 10px; width: 10px; height: 10px; border-radius: 2px; background: transparent; font-size: 7px; font-weight: 700; color: var(--muted); line-height: 10px; }
+  .preset-chip {
+    height: 24px;
+    padding: 0 8px 0 7px;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: var(--bg-sec);
+    color: var(--text);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: border-color .12s, background .12s;
+  }
+  .preset-chip:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+  .preset-chip.active {
+    border-color: var(--brand);
+    background: var(--bg-selected);
+  }
+  .preset-line {
+    width: 14px;
+    height: 2px;
+    border-radius: 1px;
+    flex: none;
+  }
+  .preset-del {
+    margin-left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--text-ter);
+    font-size: 11px;
+    line-height: 1;
+  }
+  .preset-del:hover { background: var(--bg-hover); color: var(--text); }
+
+  .save-preset-row {
+    display: none;
+    gap: 6px;
+    align-items: center;
+  }
+  .save-preset-row.open { display: flex; }
+
+  /* Segmented Control (Figma UI3) */
+  .seg {
+    display: flex;
+    background: var(--bg-sec);
+    border-radius: var(--r);
+    padding: 2px;
+    gap: 2px;
+    height: var(--ctrl-h);
+  }
+  .seg button {
+    flex: 1;
+    border: 0;
+    border-radius: 3.5px;
+    background: transparent;
+    color: var(--text-sec);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 6px;
+    white-space: nowrap;
+    transition: background .12s, color .12s;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.on {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+  .seg svg { width: 16px; height: 12px; flex: none; }
+
+  /* Native Inputs & Selects */
+  select, input[type=text], input[type=number] {
+    height: var(--ctrl-h);
+    border: 1px solid transparent;
+    border-radius: var(--r);
+    background: var(--bg-sec);
+    color: var(--text);
+    padding: 0 8px;
+    font: 11px/16px Inter, sans-serif;
+    width: 100%;
+    transition: border-color .12s, background .12s;
+  }
+  select:hover, input[type=text]:hover, input[type=number]:hover {
+    border-color: var(--border-strong);
+  }
+  select:focus, input[type=text]:focus, input[type=number]:focus {
+    outline: none;
+    border-color: var(--brand);
+    background: var(--bg);
+  }
+  input:disabled { opacity: 0.45; cursor: not-allowed; }
+  input[type=number] { font-variant-numeric: tabular-nums; }
+
+  .primary-sm {
+    height: var(--ctrl-h);
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r);
+    background: var(--brand);
+    color: var(--onbrand);
+    font: 500 11px/1 Inter, sans-serif;
+    cursor: pointer;
+    flex: none;
+  }
+  .primary-sm:hover { background: var(--brand-hover); }
+
+  /* Field with label */
+  .field { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .field-lbl {
+    font: 500 10px/12px Inter, sans-serif;
+    color: var(--text-ter);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .field-lbl svg { width: 11px; height: 11px; }
+
+  /* Color Input */
+  .color-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--ctrl-h);
+    padding: 0 6px;
+    border-radius: var(--r);
+    background: var(--bg-sec);
+    border: 1px solid transparent;
+  }
+  .color-box:hover { border-color: var(--border-strong); }
+  .color-box:focus-within { border-color: var(--brand); background: var(--bg); }
+  .color-box input[type=color] {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    padding: 0;
+    background: none;
+    cursor: pointer;
+    border-radius: 3px;
+    flex: none;
+  }
+  .color-box input[type=text] {
+    border: 0;
+    background: transparent;
+    height: 22px;
+    padding: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Anchors (Start / End) — roomy 16x16 hit targets */
+  .anchors-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .anchor-card {
+    background: var(--bg-sec);
+    border-radius: var(--r);
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .anchor-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .anchor-k { font-size: 10px; color: var(--text-ter); }
+  .anchor-v { font: 500 11px/14px Inter, sans-serif; color: var(--text); }
+
+  .pick {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    flex: none;
+  }
+  .pick .box {
+    position: absolute;
+    left: 11px;
+    top: 11px;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .pick button {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .pick button::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    transition: transform .12s, background .12s;
+  }
+  .pick button:hover::after {
+    background: var(--text-sec);
+    transform: scale(1.2);
+  }
+  .pick button.on::after {
+    background: var(--brand);
+    transform: scale(1.15);
+  }
+  .pick [data-v=top] { left: 15px; top: 0; }
+  .pick [data-v=bottom] { left: 15px; bottom: 0; }
+  .pick [data-v=left] { left: 0; top: 15px; }
+  .pick [data-v=right] { right: 0; top: 15px; }
+  .pick [data-v=auto] {
+    left: 15px;
+    top: 15px;
+    font: 600 9px/1 Inter, sans-serif;
+    color: var(--text-sec);
+    border-radius: 3px;
+  }
+  .pick [data-v=auto]::after { display: none; }
+  .pick [data-v=auto]:hover { background: var(--bg-hover); color: var(--text); }
   .pick [data-v=auto].on { background: var(--brand); color: var(--onbrand); }
-  .sidename { color: var(--text); white-space: nowrap; }
+
+  /* Label Pulse on just-connected */
+  @keyframes focusPulse {
+    0% { box-shadow: 0 0 0 0 rgba(13, 153, 255, 0.55); }
+    100% { box-shadow: 0 0 0 4px rgba(13, 153, 255, 0); }
+  }
+  #labelText.just-created {
+    border-color: var(--brand);
+    animation: focusPulse 0.6s ease-out 1;
+  }
 </style>
 </head>
 <body>
 <div id="app">
-  <header>
-    <h1>Freeflow</h1>
-    <button class="icon" id="linkBtn" title="Link from selection: select a part, press this, then click the target">Link</button>
-    <button class="icon" id="autoToggle" title="Shift-click connect on/off"><span id="autoLabel">On</span></button>
-    <span class="pill" id="total" title="Connectors on this page">0</span>
-    <button class="icon" id="collapse" title="Collapse / expand">
-      <svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <!-- Top Mode Bar -->
+  <div class="topbar">
+    <div class="mode-seg" id="modeSeg" title="Shift-click connect mode">
+      <button data-v="on" class="on"><span class="dot-live"></span>Shift</button>
+      <button data-v="off">Pause</button>
+    </div>
+    <button class="pick-btn" id="linkBtn" title="Connect a nested layer (button/item inside a screen) without Shift">
+      <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 10L10 2M10 2H5M10 2V7"/>
+      </svg>
+      <span>Pick target</span>
     </button>
-  </header>
+    <div class="spacer"></div>
+    <span class="count-pill" id="total" title="Connectors on this page">0</span>
+    <button class="icon-btn" id="collapse" title="Collapse / expand">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>
+    </button>
+  </div>
 
   <div class="body">
-    <div class="status" id="status">Select an object, then Shift-click the next.</div>
+    <!-- Contextual Guidance Strip -->
+    <div class="status-strip" id="statusStrip">
+      <span class="status-text" id="status">Select start, then Shift-click target</span>
+      <button class="cancel-arm" id="cancelArm" style="display:none">Cancel</button>
+    </div>
 
-    <div class="row">
-      <div class="seg grow" id="path">
-        <button data-v="elbow" title="Elbow"><svg viewBox="0 0 20 12"><path d="M1 2h8v8h10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
-        <button data-v="curved" title="Curved"><svg viewBox="0 0 20 12"><path d="M1 2c10 0 8 8 18 8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
-        <button data-v="straight" title="Straight"><svg viewBox="0 0 20 12"><path d="M1 10L19 2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+    <!-- Presets -->
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">Presets</span>
+        <button class="ghost-btn" id="openSavePreset">+ Save current</button>
       </div>
-      <div class="seg" id="lineStyle" style="width:72px">
-        <button data-v="solid" title="Solid line"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
-        <button data-v="dashed" title="Dashed line"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2.5"/></svg></button>
+      <div class="presets-grid" id="presetsGrid"></div>
+      <div class="save-preset-row" id="savePresetRow">
+        <input type="text" id="presetNameInput" placeholder="Preset name (e.g. Async)…" maxlength="24" />
+        <button class="primary-sm" id="confirmSavePreset">Save</button>
       </div>
     </div>
 
-    <div class="row">
-      <select id="startCap" class="grow" title="Start cap"></select>
-      <select id="endCap" class="grow" title="End cap"></select>
-    </div>
-
-    <div class="sides" title="Which side center the connector starts from / ends at">
-      <div class="sidegrp"><span>Start</span>
-        <div class="pick" id="startSide"><div class="box"></div>
-          <button data-v="top" title="Top center"></button><button data-v="right" title="Right center"></button>
-          <button data-v="bottom" title="Bottom center"></button><button data-v="left" title="Left center"></button>
-          <button data-v="auto" title="Auto">A</button></div>
-        <span class="sidename" id="startSideName">Auto</span></div>
-      <div class="sidegrp"><span>End</span>
-        <div class="pick" id="endSide"><div class="box"></div>
-          <button data-v="top" title="Top center"></button><button data-v="right" title="Right center"></button>
-          <button data-v="bottom" title="Bottom center"></button><button data-v="left" title="Left center"></button>
-          <button data-v="auto" title="Auto">A</button></div>
-        <span class="sidename" id="endSideName">Auto</span></div>
-    </div>
-
-    <div class="row">
-      <div class="color" title="Color">
-        <input type="color" id="colorPick" />
-        <input type="text" id="color" maxlength="7" />
+    <!-- Path & Line Style -->
+    <div class="section">
+      <div class="row">
+        <div class="seg grow" id="path" title="Path geometry">
+          <button data-v="elbow" title="Elbow"><svg viewBox="0 0 20 12"><path d="M1 2h8v8h10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+          <button data-v="curved" title="Curved"><svg viewBox="0 0 20 12"><path d="M1 2c10 0 8 8 18 8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+          <button data-v="straight" title="Straight"><svg viewBox="0 0 20 12"><path d="M1 10L19 2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        </div>
+        <div class="seg" id="lineStyle" style="width:90px; flex:none" title="Line pattern">
+          <button data-v="solid" title="Solid"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+          <button data-v="dashed" title="Dashed"><svg viewBox="0 0 20 12"><path d="M1 6h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2.5"/></svg></button>
+        </div>
       </div>
-      <label class="num" title="Stroke width"><i>W</i><input type="number" id="width" min="0.5" max="24" step="0.5" /></label>
-      <label class="num" id="radiusField" title="Corner radius (elbow)"><i>R</i><input type="number" id="radius" min="0" max="200" step="1" /></label>
     </div>
 
-    <div class="row" id="labelRow">
-      <input type="text" id="labelText" class="grow" placeholder="Label for next arrow" />
-      <div class="seg" id="labelPos" style="width:140px; flex:none" title="Label position">
+    <!-- Endpoints & Anchors -->
+    <div class="section">
+      <div class="row">
+        <div class="field">
+          <span class="field-lbl">Start cap</span>
+          <select id="startCap"></select>
+        </div>
+        <div class="field">
+          <span class="field-lbl">End cap</span>
+          <select id="endCap"></select>
+        </div>
+      </div>
+
+      <div class="anchors-grid">
+        <div class="anchor-card">
+          <div class="pick" id="startSide">
+            <div class="box"></div>
+            <button data-v="top" title="Top"></button>
+            <button data-v="right" title="Right"></button>
+            <button data-v="bottom" title="Bottom"></button>
+            <button data-v="left" title="Left"></button>
+            <button data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">Start</span>
+            <span class="anchor-v" id="startSideName">Auto</span>
+          </div>
+        </div>
+        <div class="anchor-card">
+          <div class="pick" id="endSide">
+            <div class="box"></div>
+            <button data-v="top" title="Top"></button>
+            <button data-v="right" title="Right"></button>
+            <button data-v="bottom" title="Bottom"></button>
+            <button data-v="left" title="Left"></button>
+            <button data-v="auto" title="Auto (shortest path)">A</button>
+          </div>
+          <div class="anchor-meta">
+            <span class="anchor-k">End</span>
+            <span class="anchor-v" id="endSideName">Auto</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stroke, Color & Radius -->
+    <div class="section">
+      <div class="row">
+        <div class="field" style="flex:1.45">
+          <span class="field-lbl">Color</span>
+          <div class="color-box">
+            <input type="color" id="colorPick" />
+            <input type="text" id="color" maxlength="7" />
+          </div>
+        </div>
+        <div class="field">
+          <span class="field-lbl">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1 3h10M1 7h10" /><path d="M1 10.5h10" stroke-width="2.2"/></svg>
+            Stroke
+          </span>
+          <input type="number" id="width" min="0.5" max="24" step="0.5" />
+        </div>
+        <div class="field" id="radiusField">
+          <span class="field-lbl">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 10V5a3 3 0 0 1 3-3h5"/></svg>
+            Radius
+          </span>
+          <input type="number" id="radius" min="0" max="200" step="1" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Active Connector Label -->
+    <div class="section">
+      <div class="sec-head">
+        <span class="sec-title">Connector Label</span>
+        <span class="anchor-k" id="labelHint">Select or draw a line</span>
+      </div>
+      <div class="row">
+        <input type="text" id="labelText" class="grow" placeholder="Type label (Esc or empty = none)" disabled />
+      </div>
+      <div class="seg" id="labelPos" title="Label alignment on line">
         <button data-v="left" title="Left of line"><svg viewBox="0 0 20 12"><rect x="1" y="3" width="9" height="6" rx="1.5" fill="currentColor"/><path d="M14 0v12" stroke="currentColor" stroke-width="1.5"/></svg></button>
         <button data-v="center" title="Centered on line"><svg viewBox="0 0 20 12"><path d="M10 0v12" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="3" width="10" height="6" rx="1.5" fill="currentColor"/></svg></button>
         <button data-v="right" title="Right of line"><svg viewBox="0 0 20 12"><path d="M6 0v12" stroke="currentColor" stroke-width="1.5"/><rect x="10" y="3" width="9" height="6" rx="1.5" fill="currentColor"/></svg></button>
-        <button data-v="top" title="Above the line"><svg viewBox="0 0 20 12"><path d="M1 10h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="1" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
-        <button data-v="bottom" title="Below the line"><svg viewBox="0 0 20 12"><path d="M1 2h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="6" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
+        <button data-v="top" title="Above line"><svg viewBox="0 0 20 12"><path d="M1 10h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="1" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
+        <button data-v="bottom" title="Below line"><svg viewBox="0 0 20 12"><path d="M1 2h18" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="6" width="10" height="5" rx="1.5" fill="currentColor"/></svg></button>
       </div>
     </div>
-
   </div>
 </div>
 
 <script>
   const CAPS = [
-    ['NONE', 'No cap'], ['ARROW_LINES', 'Arrow'], ['ARROW_EQUILATERAL', 'Triangle'],
+    ['NONE', 'None'], ['ARROW_LINES', 'Arrow'], ['ARROW_EQUILATERAL', 'Triangle'],
     ['CIRCLE_FILLED', 'Circle'], ['DIAMOND_FILLED', 'Diamond'], ['ROUND', 'Round']
   ];
   let s = {};
+  let presets = [];
+  let hasActiveConnector = false;
   const $ = id => document.getElementById(id);
   const send = m => parent.postMessage({ pluginMessage: m }, '*');
 
-  // Bridge to Hammerspoon (~/.hammerspoon/freeflow-arrows.lua). Freeflow tells it whether an
-  // arrow is selected; while one is, arrow keys set its Start side and Shift+arrows its End side.
-  // If Hammerspoon isn't running this just retries quietly.
+  // Hammerspoon bridge
   const BRIDGE = 'ws://localhost:8765/freeflow';
   let ws = null, arrowTarget = false;
   const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable); };
@@ -177,29 +636,71 @@
     ws.onerror = () => { try { ws.close(); } catch (e) { /* ignore */ } };
   }
   bridgeConnect();
-  setInterval(bridgeSend, 1500);   // heartbeat: Hammerspoon stops catching arrows if this goes quiet
+  setInterval(bridgeSend, 1500);
   document.addEventListener('focusin', bridgeSend);
   document.addEventListener('focusout', () => setTimeout(bridgeSend, 0));
 
   ['startCap', 'endCap'].forEach(id => {
-    $(id).innerHTML = CAPS.map(([v, l]) => `<option value="${v}">${id === 'startCap' ? 'Start: ' : 'End: '}${l}</option>`).join('');
+    $(id).innerHTML = CAPS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   });
+
+  function matchesPreset(p) {
+    return String(p.color || '').toUpperCase() === String(s.color || '').toUpperCase()
+      && !!p.dashed === !!s.dashed
+      && p.path === s.path
+      && p.startCap === s.startCap
+      && p.endCap === s.endCap
+      && Number(p.width) === Number(s.width);
+  }
+
+  function renderPresets() {
+    const grid = $('presetsGrid');
+    grid.innerHTML = '';
+    presets.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'preset-chip' + (matchesPreset(p) ? ' active' : '');
+      btn.title = `${p.name} · ${p.dashed ? 'Dashed' : 'Solid'} · ${p.routing || 'direct'}`;
+      const line = document.createElement('span');
+      line.className = 'preset-line';
+      line.style.background = p.dashed
+        ? `repeating-linear-gradient(90deg, ${p.color} 0 4px, transparent 4px 7px)`
+        : p.color;
+      btn.appendChild(line);
+      const txt = document.createElement('span');
+      txt.textContent = p.name;
+      btn.appendChild(txt);
+      if (!p.builtIn) {
+        const del = document.createElement('span');
+        del.className = 'preset-del';
+        del.textContent = '×';
+        del.title = 'Delete preset';
+        del.onclick = ev => { ev.stopPropagation(); send({ type: 'delete-preset', id: p.id }); };
+        btn.appendChild(del);
+      }
+      btn.onclick = () => send({ type: 'apply-preset', id: p.id });
+      grid.appendChild(btn);
+    });
+    fit();
+  }
 
   function render() {
     document.querySelectorAll('#path button').forEach(b => b.classList.toggle('on', b.dataset.v === s.path));
-    document.querySelectorAll('#labelPos button').forEach(b => b.classList.toggle('on', b.dataset.v === (s.labelPos || 'center')));
-    $('startCap').value = s.startCap; $('endCap').value = s.endCap;
-    $('color').value = (s.color || '').toUpperCase(); $('colorPick').value = s.color;
-    $('width').value = s.width;
     document.querySelectorAll('#lineStyle button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'dashed') === !!s.dashed));
+    document.querySelectorAll('#labelPos button').forEach(b => b.classList.toggle('on', b.dataset.v === (s.labelPos || 'center')));
+    $('startCap').value = s.startCap || 'NONE';
+    $('endCap').value = s.endCap || 'ARROW_LINES';
+    $('color').value = (s.color || '#FF9500').toUpperCase();
+    $('colorPick').value = s.color || '#FF9500';
+    $('width').value = s.width;
     $('radius').value = s.radius;
-    $('radiusField').style.opacity = s.path === 'elbow' ? 1 : .4;
+    $('radiusField').style.opacity = s.path === 'elbow' ? 1 : 0.4;
     $('app').classList.toggle('collapsed', !!s.collapsed);
     ['startSide', 'endSide'].forEach(k => {
       const v = s[k] || 'auto';
       document.querySelectorAll('#' + k + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
       $(k + 'Name').textContent = v[0].toUpperCase() + v.slice(1);
     });
+    renderPresets();
   }
 
   function update(patch, applyToSelection = true) {
@@ -208,7 +709,17 @@
     send({ type: 'settings', settings: s, applyToSelection });
   }
 
+  $('modeSeg').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) send({ type: 'set-auto', on: b.dataset.v === 'on' });
+  });
+  $('linkBtn').onclick = () => send({ type: 'arm' });
+  $('cancelArm').onclick = () => send({ type: 'cancel-arm' });
+  $('collapse').onclick = () => { update({ collapsed: !s.collapsed }, false); fit(); };
+
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ path: b.dataset.v }); });
+  $('lineStyle').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ dashed: b.dataset.v === 'dashed' }); });
+  $('labelPos').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ labelPos: b.dataset.v }); });
   ['startSide', 'endSide'].forEach(k => {
     $(k).addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ [k]: b.dataset.v }); });
   });
@@ -220,55 +731,112 @@
     if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)) update({ color: v.toUpperCase() }); else render();
   };
   $('width').onchange = e => update({ width: Math.max(0.5, +e.target.value || 1) });
-  $('labelPos').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ labelPos: b.dataset.v }); });
-  $('lineStyle').addEventListener('click', e => { const b = e.target.closest('button'); if (b) update({ dashed: b.dataset.v === 'dashed' }); });
   $('radius').onchange = e => update({ radius: Math.max(0, +e.target.value || 0) });
-  let autoOn = true;
-  function renderAuto() { $('autoToggle').classList.toggle('on', autoOn); $('autoLabel').textContent = autoOn ? 'On' : 'Off'; }
-  function toggleAuto() { autoOn = !autoOn; renderAuto(); send({ type: 'toggle-auto' }); }
-  $('autoToggle').onclick = toggleAuto;
-  $('linkBtn').onclick = () => send({ type: 'arm' });
-  // No in-panel key handler: ⌥` is bound to the "Toggle Shift-click connect" menu command.
-  // Handling it here too made it fire twice whenever the panel had focus, so it never flipped.
-  $('collapse').onclick = () => { update({ collapsed: !s.collapsed }, false); fit(); };
 
-  let labelTimer;
-  $('labelText').oninput = e => {
-    clearTimeout(labelTimer);
-    labelTimer = setTimeout(() => send({ type: 'label', text: e.target.value }), 250);
+  // Save Preset inline UI
+  $('openSavePreset').onclick = () => {
+    const row = $('savePresetRow');
+    row.classList.toggle('open');
+    if (row.classList.contains('open')) { $('presetNameInput').value = ''; $('presetNameInput').focus(); }
+    fit();
+  };
+  function commitSavePreset() {
+    const name = $('presetNameInput').value.trim();
+    if (name) send({ type: 'save-preset', name });
+    $('savePresetRow').classList.remove('open');
+    fit();
+  }
+  $('confirmSavePreset').onclick = commitSavePreset;
+  $('presetNameInput').onkeydown = e => {
+    if (e.key === 'Enter') commitSavePreset();
+    if (e.key === 'Escape') { $('savePresetRow').classList.remove('open'); fit(); }
   };
 
+  // Post-connect Label input (no "Label for next" — empty = no label)
+  let labelTimer;
+  const lt = $('labelText');
+  lt.oninput = e => {
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => {
+      if (hasActiveConnector) send({ type: 'label', text: e.target.value.trim() });
+    }, 180);
+  };
+  lt.onkeydown = e => {
+    if (e.key === 'Escape') {
+      clearTimeout(labelTimer);
+      lt.value = '';
+      if (hasActiveConnector) send({ type: 'label', text: '' });
+      lt.blur();
+    } else if (e.key === 'Enter') {
+      clearTimeout(labelTimer);
+      if (hasActiveConnector) send({ type: 'label', text: lt.value.trim() });
+      lt.blur();
+    }
+  };
+  lt.onblur = () => {
+    clearTimeout(labelTimer);
+    if (hasActiveConnector && !lt.value.trim()) {
+      send({ type: 'label', text: '' });
+    }
+  };
 
   window.onmessage = e => {
     const m = e.data.pluginMessage; if (!m) return;
-    if (m.type === 'init') { s = m.settings; render(); fit(); }
+    if (m.type === 'init') {
+      s = m.settings;
+      if (Array.isArray(m.presets)) presets = m.presets;
+      render();
+      fit();
+    }
+    if (m.type === 'focus-label') {
+      hasActiveConnector = true;
+      lt.disabled = false;
+      lt.value = '';
+      lt.classList.remove('just-created');
+      void lt.offsetWidth;
+      lt.classList.add('just-created');
+      try { window.focus(); lt.focus(); lt.select(); } catch (err) { /* ignore */ }
+    }
     if (m.type === 'state') {
       arrowTarget = !!m.arrowTarget; bridgeSend();
+      if (Array.isArray(m.presets)) presets = m.presets;
       $('total').textContent = m.total;
-      if (typeof m.auto === 'boolean') { autoOn = m.auto; renderAuto(); }
-      const lt = $('labelText');
-      lt.placeholder = m.connectors ? 'Label text…' : 'Label for next arrow';
+      document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'on') === !!m.auto));
+
+      hasActiveConnector = m.connectors > 0;
+      lt.disabled = !hasActiveConnector;
+      $('labelHint').textContent = hasActiveConnector ? 'Esc or empty = none' : 'Select or draw a line';
+
       if (m.current) {
         const keepCollapsed = s.collapsed;
-        Object.assign(s, m.current.style, { collapsed: keepCollapsed }); render();
-        if (document.activeElement !== lt) lt.value = m.current.label;
-      } else if (m.connectors === 0 && document.activeElement !== lt) {
-        lt.value = m.pendingLabel || '';
+        Object.assign(s, m.current.style, { collapsed: keepCollapsed });
+        render();
+        if (document.activeElement !== lt) lt.value = m.current.label || '';
+      } else {
+        renderPresets();
+        if (!hasActiveConnector && document.activeElement !== lt) lt.value = '';
       }
+
+      const linkBtn = $('linkBtn');
+      linkBtn.classList.toggle('armed', !!m.armed);
+      linkBtn.classList.toggle('hint', !m.armed && !!m.isNestedSingle);
+      $('statusStrip').classList.toggle('armed', !!m.armed);
+      $('cancelArm').style.display = m.armed ? 'inline-block' : 'none';
+
       let msg;
-      $('linkBtn').classList.toggle('on', !!m.armed);
-      if (m.armed) msg = `Click the target for: ${m.armed}`;
-      else if (m.connectors) msg = `${m.connectors} connector${m.connectors === 1 ? '' : 's'} selected — edits apply`;
-      else if (!m.auto) msg = 'Shift-click connect is off (⌥` or the On/Off button)';
-      else if (m.nodes >= 1 && m.nextFrom) msg = `Shift-click to connect from: ${m.nextFrom}`;
-      else msg = 'Select an object, then Shift-click the next';
+      if (m.armed) msg = `Click target for "${m.armed}"`;
+      else if (m.connectors) msg = `${m.connectors} connector${m.connectors === 1 ? '' : 's'} active — edits apply`;
+      else if (!m.auto) msg = 'Paused — Shift-click selects normally';
+      else if (m.isNestedSingle && m.nextFrom) msg = `Nested "${m.nextFrom}" → click Pick target`;
+      else if (m.nodes >= 1 && m.nextFrom) msg = `Shift-click next from "${m.nextFrom}"`;
+      else msg = 'Select start, then Shift-click target';
       $('status').textContent = msg;
       $('app').title = s.collapsed ? msg : '';
     }
   };
 
   function fit() {
-    requestAnimationFrame(() => send({ type: 'resize', width: 240, height: $('app').getBoundingClientRect().height }));
+    requestAnimationFrame(() => send({ type: 'resize', width: 288, height: Math.ceil($('app').getBoundingClientRect().height) }));
   }
 </script>
 </body>
