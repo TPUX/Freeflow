@@ -218,13 +218,13 @@ const { dia } = await FF.diamond(line, 'Signed in?');   // the panel's Branch
 await FF.connect(dia, c, { label: 'No' });
 ```
 
-脚本与 Agent 的完整指南（英文）：**[docs/AGENT-API.md](docs/AGENT-API.md)**。
+脚本与 Agent 的完整指南（英文）：**[skill/freeconnect/references/agent-api.md](skill/freeconnect/references/agent-api.md)**。
 
 ---
 
 ## 流程图规范
 
-我们在 Tapo 流程图中使用的规则：
+我们在 Tapo 流程图中使用的规则（英文原文供 Agent 使用，见 [skill/freeconnect/references/flow-conventions.md](skill/freeconnect/references/flow-conventions.md)，修改时两处同步）：
 
 - **默认使用橙色虚线。** 只有在图表需要时才换其他颜色。
 - **Chip 就是标签。** 写成简短的动作或结果（`Tap Save`、`Yes`、`Upload fails`）。无需点击就会发生的步骤用 `Auto`。
@@ -259,7 +259,7 @@ await FF.connect(dia, c, { label: 'No' });
 | `manifest.json` | 插件定义 |
 | `code.js` | 插件逻辑，由 `node scripts/build.mjs` 从 `src/` 构建生成（不要手动修改） |
 | `src/` | 源码模块；`src/08-api.js` 是脚本与 Agent 接口 |
-| `docs/AGENT-API.md` | 脚本与 AI Agent 调用指南 |
+| `skill/freeconnect/` | Agent skill（`$freeconnect`），其中 `references/agent-api.md` 是完整的 API 指南 |
 | `ui.html` | 面板界面 |
 | `hammerspoon/freeflow-toggle.lua` | 可选：⌥` 开关 Shift 点击连线 |
 | `hammerspoon/freeflow-arrows.lua` | 可选：方向键控制连接边 |
