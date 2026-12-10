@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| **文档状态** | Accepted（实施中） |
+| **文档状态** | Implemented |
 | **关联设计系统** | [DESIGN.md](../DESIGN.md) |
 | **关联 ADR** | [ADR-freeconnect-canvas-bar-v4.md](./ADR-freeconnect-canvas-bar-v4.md) |
 | **前置 Spec** | [SPEC-freeconnect-ui-v3.md](./SPEC-freeconnect-ui-v3.md) |

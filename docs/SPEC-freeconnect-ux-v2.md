@@ -2,7 +2,7 @@
 
 - **仓库**：`Vontean/Freeflow`
 - **基线版本**：上游 Freeflow（`RENDER_VERSION = 12`）
-- **状态**：Draft（待确认后实施）
+- **状态**：Implemented（面板与画布交互后续由 [SPEC-freeconnect-ui-v3.md](./SPEC-freeconnect-ui-v3.md)、[SPEC-freeconnect-canvas-bar-v4.md](./SPEC-freeconnect-canvas-bar-v4.md) 修订）
 - **关联 ADR**：[ADR-freeconnect-ux-v2.md](./ADR-freeconnect-ux-v2.md)
 
 ---
