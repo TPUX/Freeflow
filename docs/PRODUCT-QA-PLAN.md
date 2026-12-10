@@ -26,7 +26,7 @@
 ## User Stories & Expected Experience
 
 ### Story 1 · Effortless Flow Drawing & Smart Routing
-- **As a designer**, I Shift-click two screens (or use `Link to…` for a nested layer inside a screen) to draw a flow connector, and move screens freely while flows stay cleanly routed.
+- **As a designer**, I Shift-click two screens (or select one layer and press `Link to…`, the shortcut-free way that also works for a layer nested inside a screen) to draw a flow connector, and move screens freely while flows stay cleanly routed.
 - **Expected**:
   - Nested endpoints render their inner-frame entry/exit stubs on the front layer (clear start dot & end arrow) while the inter-frame span tunnels cleanly behind intermediate frames.
   - Parallel same-height corridors separate by dynamic tiered pitch (`24 / 18 / 14px`) only when genuinely overlapping; already-separated lines stay clean 2-bend Z shapes.
@@ -64,7 +64,7 @@
 ### Story 5 · Native Figma UI3 Settings Panel
 - **As a designer**, I inspect and batch-edit defaults or selected connectors from a panel that feels indistinguishable from Figma's own Inspector.
 - **Expected**:
-  - `Auto-connect` toggle switch + context status bar that surfaces `Link to…` only when a single nested layer is selected.
+  - `Auto-connect` toggle switch + context status bar that surfaces `Link to…` whenever exactly one layer is selected (screen or nested), with Auto-connect on or off.
   - 5 built-in presets in order (`Primary`, `Branch`, `Subtle`, `Success`, `Error`, all `Circle → Triangle`) highlight the exact active match or show `Custom`; clicking a preset immediately restyles selected connectors.
   - Section order `Presets → Endpoints → Line → Label`; `Endpoints` provides directional SVG cap dropdowns and a `⇄` Swap button.
 

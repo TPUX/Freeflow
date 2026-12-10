@@ -1,4 +1,4 @@
-// Topbar component: Auto-connect Toggle Switch + dynamic Context Status Bar (with nested Link to...)
+// Topbar component: Auto-connect Toggle Switch + dynamic Context Status Bar (with Link to… on single selection)
 function createTopbarComponent(ctx) {
   const { $, send, onToggleCollapse } = ctx;
   const toggleBtn = $('autoToggle');

@@ -32,7 +32,8 @@ You need the Figma desktop app. You import Freeflow once, and then it works in e
 | To | Do this |
 |---|---|
 | Connect two objects | Select one, then **Shift-click** the next. Keep Shift-clicking to continue the chain. |
-| Start from a button inside a screen | Select the button (⌘-click), press **Link to…** in the panel's status bar, then click the target. |
+| Connect without Shift | Select one object, press **Link to…** in the panel's status bar, then click the target. |
+| Start from a button inside a screen | Select the button (⌘-click), then press **Link to…**, or **⌘⇧-click** the target. |
 | Select normally again | Turn off **Auto-connect** at the top of the panel. Lines still follow their objects. |
 
 Lines follow their objects while Freeflow is open. If you moved things while it was closed, open it again and it catches up.
@@ -97,7 +98,7 @@ AI agents (for example Claude with Figma's `use_figma`) can draw, read and edit 
 | Problem | Fix |
 |---|---|
 | Shift-click selects instead of drawing | Turn on **Auto-connect** at the top of the panel. |
-| Shift-clicking a button selects its screen | Use **Link to…**: select the button (⌘-click), press **Link to…**, click the target. |
+| Shift-clicking a button selects its screen | Select the button (⌘-click), press **Link to…**, click the target. Or ⌘⇧-click the target. |
 | "All connections full" | The ◆ already has three ways out. Add a second ◆ on one of its paths. |
 | Lines are out of place after moving things | Open Freeflow, or run **Plugins → Freeflow → Refresh all connectors**. |
 | A line cuts across a screen | Set its **Start** / **End** side, or leave a wider gap between screens. |

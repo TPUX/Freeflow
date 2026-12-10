@@ -308,32 +308,39 @@ test('UI StateModel: matchActivePreset detects exact match and custom deviation'
   assert.equal(matchActivePreset({ color: '#34C759', dashed: true, path: 'elbow', startCap: 'NONE', endCap: 'ARROW_LINES', width: 2, radius: 8 }, presets), null);
 });
 
-test('UI StateModel: deriveTopbarState only surfaces Link to... on nested single selection', () => {
+test('UI StateModel: deriveTopbarState offers Link to... whenever one layer is selected', () => {
   const src = fs.readFileSync(path.join(root, 'ui/components/state-model.js'), 'utf8');
   const ctx = {};
   vm.createContext(ctx);
   vm.runInContext(src + '\n;this.__exports = { deriveTopbarState };', ctx);
   const { deriveTopbarState } = ctx.__exports;
 
-  // Normal frame selection -> no Link to... button
-  const normal = deriveTopbarState({ auto: true, nodes: 1, nextFrom: 'Frame 1', isNestedSingle: false });
-  assert.equal(normal.tone, 'ready');
-  assert.equal(normal.actionLabel, '');
+  // Nothing selected -> Shift-click hint, no button
+  const idle = deriveTopbarState({ auto: true });
+  assert.equal(idle.tone, 'ready');
+  assert.equal(idle.actionLabel, '');
 
-  // Nested layer inside a frame -> surfaces Link to...
-  const nested = deriveTopbarState({ auto: true, nodes: 1, nextFrom: 'Button', isNestedSingle: true });
-  assert.equal(nested.tone, 'nested');
-  assert.equal(nested.actionLabel, 'Link to…');
-  assert.equal(nested.actionType, 'arm');
+  // One layer selected (screen or nested part) -> Link to..., even with Auto-connect off
+  for (const auto of [true, false]) {
+    const one = deriveTopbarState({ auto, nodes: 1, nextFrom: 'Button', single: 'Button' });
+    assert.equal(one.tone, 'single');
+    assert.equal(one.text, 'From "Button"');
+    assert.equal(one.actionLabel, 'Link to…');
+    assert.equal(one.actionType, 'arm');
+  }
+
+  // Two layers selected -> chain hint, no button
+  const two = deriveTopbarState({ auto: true, nodes: 2, nextFrom: 'B' });
+  assert.equal(two.actionLabel, '');
 
   // Armed -> brand waiting state with Cancel
-  const armed = deriveTopbarState({ auto: true, armed: 'Button', isNestedSingle: true });
+  const armed = deriveTopbarState({ auto: true, armed: 'Button', single: 'Button' });
   assert.equal(armed.tone, 'armed');
   assert.equal(armed.actionLabel, 'Cancel');
   assert.equal(armed.actionType, 'cancel-arm');
 
-  // Paused -> clear paused state, no action button
-  const paused = deriveTopbarState({ auto: false, isNestedSingle: true });
+  // Paused with nothing selected -> paused state, no button
+  const paused = deriveTopbarState({ auto: false });
   assert.equal(paused.tone, 'paused');
   assert.equal(paused.actionLabel, '');
 });

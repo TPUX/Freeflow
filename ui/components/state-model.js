@@ -24,7 +24,7 @@ function deriveTopbarState(state) {
   const connectors = Number(state && state.connectors) || 0;
   const nodes = Number(state && state.nodes) || 0;
   const nextFrom = state && state.nextFrom ? String(state.nextFrom) : '';
-  const isNestedSingle = !!(state && state.isNestedSingle);
+  const single = state && state.single ? String(state.single) : '';
 
   if (armed) {
     return {
@@ -44,22 +44,23 @@ function deriveTopbarState(state) {
       actionGhost: false
     };
   }
+  // One layer selected (screen or a part inside one) → offer Link to…, so connecting never
+  // depends on Shift-click or ⌘⇧-click; shown even while Auto-connect is off.
+  if (single) {
+    return {
+      tone: 'single',
+      text: `From "${single}"`,
+      actionLabel: 'Link to…',
+      actionType: 'arm',
+      actionGhost: false
+    };
+  }
   if (!auto) {
     return {
       tone: 'paused',
       text: 'Auto-connect paused',
       actionLabel: '',
       actionType: '',
-      actionGhost: false
-    };
-  }
-  // Surface cross-hierarchy "Link to..." ONLY when a single nested layer inside a frame is selected
-  if (isNestedSingle) {
-    return {
-      tone: 'nested',
-      text: nextFrom ? `Nested "${nextFrom}"` : 'Nested layer selected',
-      actionLabel: 'Link to…',
-      actionType: 'arm',
       actionGhost: false
     };
   }

@@ -11,7 +11,7 @@
 - **核心纠偏原则（对比 v2 现状）**：
   1. **用字重与对比度建骨架，不用边框堆层级**：区块标题采用 `11px SemiBold` 纯白（对齐 Figma `Position` / `Layout` / `Appearance`），输入框与按钮默认无描边、仅靠 `#383838` 浅浮层表面色区分，Hover/Focus 才显现描边。
   2. **每个控件组都有清晰归属与状态反馈**：所有属性行均配明确语义标签（消灭裸排线型按钮）；Preset 明确区分「已命中（蓝框 + 浅蓝底）」与「自定义偏离（无命中）」。
-  3. **奥卡姆剃刀的上下文交互**：顶栏用单一 Toggle Switch 表达插件启停；跨层级 `Link to…` 仅在选中画板内部嵌套图层时于状态栏动态浮现，平时彻底隐身。
+  3. **奥卡姆剃刀的上下文交互**：顶栏用单一 Toggle Switch 表达插件启停；`Link to…` 仅在选中单个图层时于状态栏浮现，给不习惯快捷键的设计师一个点按入口，平时隐身。
 
 ---
 
@@ -61,9 +61,10 @@
    - 关闭态：轨道 `--fc-bg-control`；开启态：轨道 `--fc-bg-brand`（Figma 原生蓝），右侧配 `11px Medium` 标签 `Auto-connect`。
 2. **`ContextStatusBar`（上下文状态栏 + 动态 `Link to…`）**
    - 单行轻量提示条，紧贴顶栏下方：
-     - 自动连线开启 + 普通对象：`Shift-click another layer to connect`
-     - 自动连线开启 + **画板内嵌套图层**：左侧显示 `Nested layer`（说明跨层级限制），右侧动态浮现紧凑按钮 `Link to…`（点击后整条转为品牌蓝等待态：`Click any target…` + `Cancel`）
-     - 自动连线关闭：`Auto-connect paused`
+     - 未选中：`Shift-click two layers to connect`
+     - **选中单个图层**（画板或画板内元素，自动连线开关均可）：左侧 `From "图层名"`，右侧紧凑按钮 `Link to…`（点击后整条转为品牌蓝等待态：`Click any target…` + `Cancel`）
+     - 选中多个对象：`Shift-click next from "图层名"`
+     - 自动连线关闭且未选中：`Auto-connect paused`
      - 选中已有连线：`Editing 1 connector`（或多选计数）
 3. **`PresetChip`（语义预设胶囊）**
    - 默认态：无描边、`--fc-bg-control` 底色、`24px` 高、内置真实颜色与虚实线预览条 + 名称。

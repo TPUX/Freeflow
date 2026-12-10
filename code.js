@@ -5081,9 +5081,9 @@ async function postState() {
   }
   let armedName = null; if (armedFrom) { const an = await figma.getNodeByIdAsync(armedFrom); if (alive(an)) armedName = an.name; else armedFrom = null; }
   const selSingle = figma.currentPage.selection.filter(n => alive(n) && !isOurs(n) && box(n));
-  const isNestedSingle = selSingle.length === 1 && topOf(selSingle[0]).id !== selSingle[0].id;
+  const single = selSingle.length === 1 ? selSingle[0].name : null;
   const arrowTarget = (await arrowTargets()).length;
-  figma.ui.postMessage({ type: 'state', arrowTarget, armed: armedName, auto: autoConnect, nodes: order.length, connectors: cons.length, total: connectorIds.size, current, nextFrom, isNestedSingle, presets });
+  figma.ui.postMessage({ type: 'state', arrowTarget, armed: armedName, auto: autoConnect, nodes: order.length, connectors: cons.length, total: connectorIds.size, current, nextFrom, single, presets });
 }
 
 // ---------- UI messages ----------
@@ -5171,9 +5171,9 @@ async function handleMessage(msg) {
 }
 
 // ---------- Link from selection ----------
-// Reliable way to connect a sub-part (a button inside a component or screen) to another frame:
-// select the part, press Link (or run the menu command), then click the target. Shift isn't needed,
-// so Figma's selection-depth rules for Shift-click can't get in the way.
+// Shortcut-free way to connect: select one layer (a screen or a part inside one), press Link to…
+// (or run the menu command), then click the target. Shift isn't needed, so it also works where
+// Figma's selection-depth rules swallow a plain Shift-click on a nested part.
 function armFromSelection() {
   const sel = figma.currentPage.selection.filter(n => alive(n) && !isOurs(n) && box(n));
   if (sel.length !== 1) { armedFrom = null; ffNotify('Freeflow: select the one part to link from first'); return; }
