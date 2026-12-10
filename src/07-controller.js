@@ -438,6 +438,8 @@ async function refreshChanged(full = true) {
     pendingIds = new Set();
     const manualIds = Array.from(pendingManualEditIds);
     pendingManualEditIds = new Set();
+    const rehomeIds = pendingRehomeIds;
+    pendingRehomeIds = new Set();
     const healIds = Array.from(pendingHealIds);
     pendingHealIds = new Set();
     const endpointDeletions = ConnectorRepository.takeEndpointDeletions();
@@ -454,6 +456,11 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
+        let rehomed = false;
+        if (rehomeIds.has(id)) {
+          const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
+          rehomed = alive(a) && alive(b) && keepConnectorHome(v, a, b);
+        }
         let editKeys = [];
         let movedTo = null;
         if (isManual && v.type === 'VECTOR') {
@@ -469,7 +476,7 @@ async function refreshChanged(full = true) {
           const lag = ConnectorRepository.translationLag(id);
           const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted, lag });
           movedTo = verdict.kind === 'shift' ? curBox : null;
-          if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
+          if (verdict.kind === 'none' && healIds.indexOf(id) === -1 && !rehomed) continue;   // re-homed → redraw restores z-order
           editKeys = { bend: ['bendOffset'], ends: ['startOffset', 'endOffset'], shift: ['shift'] }[verdict.kind] || [];
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'ends') { d.startOffset = verdict.startOffset; d.endOffset = verdict.endOffset; writeData(v, d); }
@@ -633,6 +640,7 @@ function onNodeChange(e) {
         );
         if (!nonGeomOnly) {
           pendingManualEditIds.add(c.id);
+          if (props.indexOf('parent') !== -1) pendingRehomeIds.add(c.id);
           hit = true;
         }
       }

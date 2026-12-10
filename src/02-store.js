@@ -73,6 +73,7 @@ let indexedEnds = {};         // connector id → 'from|to' when it was indexed
 let indexBuilt = false, indexDirty = true;
 let pendingIds = new Set();   // connectors to re-check on the next refresh
 let pendingManualEditIds = new Set(); // connectors manually resized / vector-edited by user
+let pendingRehomeIds = new Set();     // connectors Figma dropped into another frame during a drag
 let pendingHealIds = new Set();       // connectors whose overlay was moved/deleted and needs instant self-heal
 let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (lightweight name-only sync, no redraw)
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan

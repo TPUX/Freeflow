@@ -211,6 +211,7 @@ let indexedEnds = {};         // connector id → 'from|to' when it was indexed
 let indexBuilt = false, indexDirty = true;
 let pendingIds = new Set();   // connectors to re-check on the next refresh
 let pendingManualEditIds = new Set(); // connectors manually resized / vector-edited by user
+let pendingRehomeIds = new Set();     // connectors Figma dropped into another frame during a drag
 let pendingHealIds = new Set();       // connectors whose overlay was moved/deleted and needs instant self-heal
 let pendingRenameIds = new Set(); // connectors whose endpoint was renamed (lightweight name-only sync, no redraw)
 let pendingAll = false;       // something structural happened (pasted line, undo) → rescan
@@ -2512,15 +2513,20 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
   return ld.id;
 }
 
-function keepCalloutWithOwner(card, owner) {
-  const parent = owner.parent;
-  if (card.parent === parent) return;
-  const transform = card.absoluteTransform;
+// Moves a node onto `parent` without moving it on the canvas. Returns whether it moved.
+function keepOnLayer(node, parent) {
+  if (node.parent === parent) return false;
+  const transform = node.absoluteTransform;
   const off = parentOffset(parent);
-  parent.appendChild(card);
-  card.x = transform[0][2] - off.x;
-  card.y = transform[1][2] - off.y;
+  parent.appendChild(node);
+  node.x = transform[0][2] - off.x;
+  node.y = transform[1][2] - off.y;
+  return true;
 }
+function keepCalloutWithOwner(card, owner) { keepOnLayer(card, owner.parent); }
+// A line lives on the layer its two ends share. Dragging it over a screen makes Figma drop it into
+// that frame, where it gets clipped; this puts it back. Its label, stubs and leader follow on draw.
+function keepConnectorHome(v, a, b) { return keepOnLayer(v, chooseParent(a, b)); }
 
 async function syncBlockLeaderLive(lab) {
   if (!alive(lab) || gpd(lab, 'style') !== 'block') return;
@@ -4501,6 +4507,8 @@ async function refreshChanged(full = true) {
     pendingIds = new Set();
     const manualIds = Array.from(pendingManualEditIds);
     pendingManualEditIds = new Set();
+    const rehomeIds = pendingRehomeIds;
+    pendingRehomeIds = new Set();
     const healIds = Array.from(pendingHealIds);
     pendingHealIds = new Set();
     const endpointDeletions = ConnectorRepository.takeEndpointDeletions();
@@ -4517,6 +4525,11 @@ async function refreshChanged(full = true) {
         const d = alive(v) ? readData(v) : null;
         if (!d) continue;
         const isManual = manualIds.indexOf(id) !== -1;
+        let rehomed = false;
+        if (rehomeIds.has(id)) {
+          const a = await getNodeCached(d.from), b = await getNodeCached(d.to);
+          rehomed = alive(a) && alive(b) && keepConnectorHome(v, a, b);
+        }
         let editKeys = [];
         let movedTo = null;
         if (isManual && v.type === 'VECTOR') {
@@ -4532,7 +4545,7 @@ async function refreshChanged(full = true) {
           const lag = ConnectorRepository.translationLag(id);
           const verdict = ConnectorGeometry.interpretManualEdit(d, { curBox, curVerts, curSegs, transformDistorted, lag });
           movedTo = verdict.kind === 'shift' ? curBox : null;
-          if (verdict.kind === 'none' && healIds.indexOf(id) === -1) continue;
+          if (verdict.kind === 'none' && healIds.indexOf(id) === -1 && !rehomed) continue;   // re-homed → redraw restores z-order
           editKeys = { bend: ['bendOffset'], ends: ['startOffset', 'endOffset'], shift: ['shift'] }[verdict.kind] || [];
           if (verdict.kind === 'bend') { d.bendOffset = verdict.bendOffset; writeData(v, d); }
           else if (verdict.kind === 'ends') { d.startOffset = verdict.startOffset; d.endOffset = verdict.endOffset; writeData(v, d); }
@@ -4696,6 +4709,7 @@ function onNodeChange(e) {
         );
         if (!nonGeomOnly) {
           pendingManualEditIds.add(c.id);
+          if (props.indexOf('parent') !== -1) pendingRehomeIds.add(c.id);
           hit = true;
         }
       }

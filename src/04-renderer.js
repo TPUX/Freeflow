@@ -426,15 +426,20 @@ async function syncCalloutLeader(ownerId, parent, cardNode, anchorPt, toneHex, e
   return ld.id;
 }
 
-function keepCalloutWithOwner(card, owner) {
-  const parent = owner.parent;
-  if (card.parent === parent) return;
-  const transform = card.absoluteTransform;
+// Moves a node onto `parent` without moving it on the canvas. Returns whether it moved.
+function keepOnLayer(node, parent) {
+  if (node.parent === parent) return false;
+  const transform = node.absoluteTransform;
   const off = parentOffset(parent);
-  parent.appendChild(card);
-  card.x = transform[0][2] - off.x;
-  card.y = transform[1][2] - off.y;
+  parent.appendChild(node);
+  node.x = transform[0][2] - off.x;
+  node.y = transform[1][2] - off.y;
+  return true;
 }
+function keepCalloutWithOwner(card, owner) { keepOnLayer(card, owner.parent); }
+// A line lives on the layer its two ends share. Dragging it over a screen makes Figma drop it into
+// that frame, where it gets clipped; this puts it back. Its label, stubs and leader follow on draw.
+function keepConnectorHome(v, a, b) { return keepOnLayer(v, chooseParent(a, b)); }
 
 async function syncBlockLeaderLive(lab) {
   if (!alive(lab) || gpd(lab, 'style') !== 'block') return;

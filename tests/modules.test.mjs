@@ -763,6 +763,26 @@ test('CanvasRenderer Seam: dragging a callout into another frame preserves its c
   assert.equal(card.y, 322);
 });
 
+test('CanvasRenderer Seam: a line dragged over a screen goes back to the layer its ends share, in place', () => {
+  const layer = (id, type, parent, offset) => ({ id, type, parent, offset, layoutMode: 'NONE', children: [], appendChild(node) {
+    node.parent = this; node.x = 0; node.y = 0;
+  } });
+  const page = { id: 'page', type: 'PAGE' };
+  const board = layer('board', 'FRAME', page, { x: 100, y: 50 });
+  const screenA = layer('screenA', 'FRAME', board, { x: 120, y: 60 });
+  const screenB = layer('screenB', 'FRAME', board, { x: 900, y: 60 });
+  const middle = layer('middle', 'FRAME', board, { x: 500, y: 60 });
+  const a = { id: 'a', parent: screenA }, b = { id: 'b', parent: screenB };
+  const line = { parent: middle, absoluteTransform: [[1, 0, 480], [0, 1, 300]] };
+  const ctx = { parentOffset: p => p.offset || { x: 0, y: 0 }, figma: { currentPage: page } };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src/04-renderer.js'), 'utf8'), ctx);
+  assert.equal(ctx.keepConnectorHome(line, a, b), true);
+  assert.equal(line.parent, board);
+  assert.deepEqual([line.x, line.y], [380, 250]);
+  assert.equal(ctx.keepConnectorHome(line, a, b), false);   // already home → untouched
+});
+
 test('endpoint lifecycle seam: deleting a known endpoint removes its connector when no replacement exists', async () => {
   const line = { id: 'connector' };
   const endpoint = { id: 'live-end' };
