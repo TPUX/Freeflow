@@ -15,7 +15,9 @@ Drive the Freeflow plugin's engine from a `use_figma` script. Lines drawn this w
 
 1. **Locate.** From the Figma link, take the file key and the page or node id. Follow the Figma MCP's own setup (session, `use_figma` guidance) before the first call. Done when you know the file key and the target page.
 
-2. **Load the engine.** Each `use_figma` call is a fresh script and nothing survives between calls, so every call switches to the target page and then runs the loader from agent-api.md §1. When `engine.n` is empty or `FF.version` is not `'2'`, stop and ask the user to open Freeflow once in that file (only a person can run the plugin), then retry. Done when `FF.version === '2'`.
+2. **Check Freeflow.** In one read-only `use_figma` call, read `engine.n` and run the loader from agent-api.md §1. When the engine is missing or `FF.version` is not `'2'`, run `python3 scripts/check_plugin.py` to learn whether Freeflow is imported on this Mac, then read [references/setup.md](references/setup.md) and ask the user whether you set it up through Computer Use or wait for them. Done when `FF.version === '2'`.
+
+   Each `use_figma` call is a fresh script and nothing survives between calls, so every later call also switches to the target page and runs the loader first.
 
 3. **Inventory.** Read before you draw: `FF.list()` for existing lines and ◆, plus the screens, buttons and rows the request names (id, name, bounds). Done when every object in the request maps to exactly one node id; when a name matches several nodes or none, ask the user.
 

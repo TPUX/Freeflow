@@ -249,7 +249,7 @@ The house rules we use for Tapo flows live in [skill/figma-freeconnect/reference
 | `manifest.json` | Plugin definition |
 | `code.js` | Plugin logic, built from `src/` by `node scripts/build.mjs` (do not edit by hand) |
 | `src/` | Source modules; `src/08-api.js` is the script and agent API |
-| `skill/figma-freeconnect/` | Agent skill (`$figma-freeconnect`); its `references/agent-api.md` is the full API guide |
+| `skill/figma-freeconnect/` | Agent skill (`$figma-freeconnect`); its `references/agent-api.md` is the full API guide. Install or update with `sh skill/install.sh` |
 | `ui.html` | Panel UI |
 | `hammerspoon/freeflow-toggle.lua` | Optional ⌥` toggle for Shift-click connect |
 | `hammerspoon/freeflow-arrows.lua` | Optional arrow-key side control |

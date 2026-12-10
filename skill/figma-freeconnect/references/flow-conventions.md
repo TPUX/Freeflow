@@ -2,7 +2,7 @@
 
 House rules for Tapo flow diagrams. Apply them when you decide colors, labels, start points and layout; the user's explicit request wins over any rule here.
 
-- **Orange, dotted, by default.** Use another color only when the diagram calls for it.
+- **Solid orange by default: the Primary preset** (the API default, or `preset: 'Primary'`). Use another color only when the diagram calls for it.
 - **Chips are labels.** Keep them to short verbs or outcomes (`Tap Save`, `Yes`, `Upload fails`). Use `Auto` for steps that happen without a tap.
 - **Start on the tap target.** Connect from the button, row or toggle itself instead of writing "Tap X" on the line.
 - **Read left to right.** Lay screens out in one row in flow order, branch screens included, instead of stacking them under the screen they branch from.
