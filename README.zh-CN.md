@@ -6,7 +6,7 @@
 
 选中一个对象，按住 Shift 点击下一个，Freeflow 就会在两者之间画出箭头。连线数量不限，不需要账号，也不需要联网。连线、标签和菱形判断节点都是普通的 Figma 图层：关闭插件后仍可编辑；只要 Freeflow 开着，它们就会跟随所连接的对象移动。
 
-样式与 Tapo Design Toolkit 的流程标注保持一致：橙色流转线、IF 标签，以及判断卡片（Decision Card · 判断卡片）。
+样式采用常见的流程标注风格：橙色流转线、IF 标签和判断卡片。
 
 > 插件界面为英文，下文中的按钮和菜单名称保留英文原文，方便对照。
 
@@ -67,12 +67,12 @@
 |---|---|---|
 | 路径 Path | 折线（带圆角）Elbow · 曲线 Curved · 直线 Straight | 折线 |
 | 颜色 Color | 见下表 | 橙色 |
-| 线型 Line | 实线 Solid · 虚线 Dotted（Toolkit 4/4 虚线） | 虚线 |
+| 线型 Line | 实线 Solid · 虚线 Dotted（4/4 虚线） | 虚线 |
 | 粗细 Width | px | `2` |
 | 端点 End caps | 无 None · 箭头 Arrow · 三角 Triangle · 圆 Circle · 菱形 Diamond · 圆头 Round | 无 → 箭头 |
 | 起止边 Start / End side | 自动 Auto · 上 Top · 右 Right · 下 Bottom · 左 Left | 右 → 左 |
 
-**颜色**（来自 Toolkit 流程标注）：
+**颜色**：
 
 | 名称 | 色值 | 常见用途 |
 |---|---|---|
@@ -224,7 +224,7 @@ await FF.connect(dia, c, { label: 'No' });
 
 ## 流程图规范
 
-我们在 Tapo 流程图中使用的规则（英文原文供 Agent 使用，见 [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md)，修改时两处同步）：
+我们在流程图中使用的规则（英文原文供 Agent 使用，见 [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md)，修改时两处同步）：
 
 - **默认使用橙色实线，即 Primary 预设**（API 默认值，或 `preset: 'Primary'`）。只有在图表需要时才换其他颜色。
 - **Chip 就是标签。** 写成简短的动作或结果（`Tap Save`、`Yes`、`Upload fails`）。无需点击就会发生的步骤用 `Auto`。

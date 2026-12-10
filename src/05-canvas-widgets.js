@@ -791,7 +791,7 @@ function rememberBlockText(blk) {
   } catch (e) { /* ignore */ }
 }
 
-// Clicked a diamond whose IF card (block statement) was deleted → build it again: same Toolkit
+// Clicked a diamond whose IF card (block statement) was deleted → build it again: same
 // card, the diamond's color, its last question (or the placeholder), placed on top of the diamond
 // (or to its left when a line uses the top point). Returns the card's text node, or null.
 async function restoreDiamondBlock(dia) {

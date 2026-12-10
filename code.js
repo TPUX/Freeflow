@@ -15,7 +15,7 @@ const LABEL_BOLD = { family: 'Inter', style: 'Semi Bold' };
 const TIP_KEY = 'freeflowTip';      // pluginData on the canvas tooltip (label style picker)
 const DIAMOND_KEY = 'freeflowDiamond';   // pluginData on a decision diamond (JSON: block id, last x/y)
 const BLOCK_FOR_KEY = 'freeflowBlockFor'; // pluginData on a diamond's block statement (diamond id)
-// Label styling — matches the IF decision chip / card in the Tapo Design Toolkit.
+// Label styling — the IF decision chip / card.
 const CHIP_FILL = { r: 0x2E / 255, g: 0x43 / 255, b: 0x6B / 255 };
 const CHIP_STROKE = { r: 0x46 / 255, g: 0x57 / 255, b: 0xA4 / 255 };
 const BLOCK_FILL = { r: 0x26 / 255, g: 0x27 / 255, b: 0x2B / 255 };   // lifted neutral dark (#26272B) with clean separation from #1E1E1E canvas
@@ -41,7 +41,7 @@ function ifTagColors(tone) {
 }
 const BLOCK_WIDTH = 210;
 const BLOCK_MIN_WIDTH = 120;
-// Colors from the Tapo Design Toolkit flow annotations (91.5 Flow connectors) + the IF-chip blue
+// Flow annotation colors + the IF-chip blue
 // and Freeflow's default grey. A swatch recolors the whole element: line, chip / block tag, diamond.
 const FLOW_COLORS = [
   ['Orange', '#FF9500'],   // transition
@@ -50,7 +50,7 @@ const FLOW_COLORS = [
   ['Blue', '#4657A4'],     // IF chip
   ['Grey', '#9EA3AB']      // default line
 ];
-const DASH = [4, 4];      // Toolkit dotted line
+const DASH = [4, 4];      // dotted line
 function mixRgb(a, b, t) { return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }; }
 // Chip colors for a tone: border = the tone, fill = the tone deepened toward the neutral dark card (#1F2124).
 function toneColors(tone) {
@@ -81,7 +81,7 @@ const DEFAULTS = {
   path: 'elbow',        // elbow | curved | straight
   startCap: 'CIRCLE_FILLED',
   endCap: 'ARROW_EQUILATERAL',
-  color: '#FF9500',     // default line: Toolkit orange (transition)
+  color: '#FF9500',     // default line: orange (transition)
   width: 2,
   dashed: false,
   radius: 8,
@@ -3751,7 +3751,7 @@ function rememberBlockText(blk) {
   } catch (e) { /* ignore */ }
 }
 
-// Clicked a diamond whose IF card (block statement) was deleted → build it again: same Toolkit
+// Clicked a diamond whose IF card (block statement) was deleted → build it again: same
 // card, the diamond's color, its last question (or the placeholder), placed on top of the diamond
 // (or to its left when a line uses the top point). Returns the card's text node, or null.
 async function restoreDiamondBlock(dia) {
@@ -4449,7 +4449,7 @@ function scanPage() {
   labelIds = new Set(labs.map(n => n.id));
   let blocks = [];
   try { blocks = tagged(page, BLOCK_FOR_KEY); diamondBlockIds = new Set(blocks.map(n => n.id)); blocks.forEach(rememberBlockText); } catch (e) { diamondBlockIds = new Set(); }   // so a deleted IF card can come back with its question
-  // Bring older IF statements up to the Toolkit card — once per page per session.
+  // Bring older IF statements up to the current card — once per page per session.
   if (!restyledPages.has(page.id)) try {
     restyledPages.add(page.id);
     labs.forEach(n => { if (gpd(n, 'style') === 'block') styleIfBlock(n); });

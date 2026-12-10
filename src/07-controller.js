@@ -372,7 +372,7 @@ function scanPage() {
   labelIds = new Set(labs.map(n => n.id));
   let blocks = [];
   try { blocks = tagged(page, BLOCK_FOR_KEY); diamondBlockIds = new Set(blocks.map(n => n.id)); blocks.forEach(rememberBlockText); } catch (e) { diamondBlockIds = new Set(); }   // so a deleted IF card can come back with its question
-  // Bring older IF statements up to the Toolkit card — once per page per session.
+  // Bring older IF statements up to the current card — once per page per session.
   if (!restyledPages.has(page.id)) try {
     restyledPages.add(page.id);
     labs.forEach(n => { if (gpd(n, 'style') === 'block') styleIfBlock(n); });

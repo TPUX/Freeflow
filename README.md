@@ -6,7 +6,7 @@ Free Autoflow-style flow connectors for Figma, with chips, decision diamonds and
 
 Select an object, Shift-click the next one, and Freeflow draws an arrow between them. You can draw as many as you like, and it needs no account or network access. Connectors, labels and decision diamonds are ordinary Figma layers: they stay editable after the plugin closes and follow their objects whenever Freeflow is open.
 
-The styling matches the flow annotations in the Tapo Design Toolkit: the orange transition line, the IF chip, and the Decision Card · 判断卡片.
+The styling follows a common flow-annotation look: an orange transition line, an IF chip and a decision card.
 
 ---
 
@@ -65,12 +65,12 @@ Select one or more connectors, or their labels. Any change in the panel applies 
 |---|---|---|
 | Path | Elbow (with corner radius) · Curved · Straight | Elbow |
 | Color | see the table below | Orange |
-| Line | Solid · Dotted (Toolkit 4/4 dash) | Dotted |
+| Line | Solid · Dotted (4/4 dash) | Dotted |
 | Width | px | `2` |
 | End caps | None · Arrow · Triangle · Circle · Diamond · Round | None → Arrow |
 | Start / End side | Auto · Top · Right · Bottom · Left | Right → Left |
 
-**Colors** (from the Toolkit's flow annotations):
+**Colors**:
 
 | Name | Hex | Typical use |
 |---|---|---|
@@ -222,7 +222,7 @@ Full guide for scripts and agents: **[skill/figma-freeconnect/references/agent-a
 
 ## Conventions for flow diagrams
 
-The house rules we use for Tapo flows live in [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md), so people and agents read the same list.
+The house rules we use for flow diagrams live in [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md), so people and agents read the same list.
 
 ---
 

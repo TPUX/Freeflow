@@ -1,6 +1,6 @@
 # SPEC: FreeConnect (Freeflow Fork) UX 与工程重构 v2.0
 
-- **仓库**：`Vontean/Freeflow`（本地 `/Users/vincent.lin/Project/tpWork/Tools/FreeConnect`）
+- **仓库**：`Vontean/Freeflow`
 - **基线版本**：上游 `TPUX/freeflow`（`RENDER_VERSION = 12`）
 - **状态**：Draft（待确认后实施）
 - **关联 ADR**：[ADR-freeconnect-ux-v2.md](./ADR-freeconnect-ux-v2.md)
