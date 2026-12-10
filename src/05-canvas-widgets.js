@@ -572,11 +572,15 @@ function pointOnLineInView(d) {
 // Splits line A → B at a point: a small decision diamond goes on the line (A → ◆ → B) and the
 // block statement sits above it as the question. The diamond is a real object, so other lines
 // can start from it (select the diamond, then click a line — or Shift-click an object).
-async function makeDiamond(c, at) {
+// question: the ◆'s question; omitted = the line's label. On a path out of another ◆ the label is the
+// path's name (Yes / No / Else …), so it stays on the path and the new ◆ starts with an empty question.
+async function makeDiamond(c, at, question) {
   const d = readData(c);
   if (!d) return null;
   const a = await figma.getNodeByIdAsync(d.from), b = await figma.getNodeByIdAsync(d.to);
   if (!alive(a) || !alive(b)) return null;
+  const fromDia = isDiamond(a);   // chaining: this line is a path out of another ◆
+  const q = question !== undefined ? String(question || '').trim() : (fromDia ? '' : String(d.label || '').trim());
   const P = at || d.mid;
   const parent = c.parent, off = parentOffset(parent);
   await figma.loadFontAsync(LABEL_FONT);
@@ -602,7 +606,7 @@ async function makeDiamond(c, at) {
   parent.appendChild(inner);
   inner.x = dia.x; inner.y = dia.y - 120;   // built near its final spot (no flash)
   const t = labelTextNode(inner);
-  t.characters = String(d.label || '').trim() || PLACEHOLDER;
+  t.characters = q || PLACEHOLDER;
   sizeBlockText(inner, t);
   const blk = figma.group([inner], parent);
   blk.name = formatLabelLayerName('diamond', t.characters);
@@ -613,14 +617,14 @@ async function makeDiamond(c, at) {
   blk.y = Math.round(dia.y - 10 - blk.height);
   spd(blk, BLOCK_FOR_KEY, dia.id);
   diamondBlockIds.add(blk.id);
-  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: String(d.label || '').trim(), tone: inheritTone }));
+  spd(dia, DIAMOND_KEY, JSON.stringify({ block: blk.id, x: dia.x, y: dia.y, blockPos: 'top', placed: true, text: q, tone: inheritTone }));
   diamondIds.add(dia.id);
   lastDiamondInfo[dia.id] = gpd(dia, DIAMOND_KEY);
 
-  // A → ◆ : this connector, its label text moves into the block.
+  // A → ◆ : this connector, its label text moves into the block (a path name stays on the path).
   const style = Object.assign({}, DEFAULTS, d.style);
   d.to = dia.id;
-  d.label = '';
+  if (!fromDia) d.label = '';
   delete d.labelSynced;
   d.style = Object.assign({}, style, { path: 'elbow', endSide: 'left', endCap: 'NONE', labelStyle: 'chip' });   // elbow from the content into the left point, no cap
   c.name = formatConnectorName(a, dia);
@@ -634,8 +638,9 @@ async function makeDiamond(c, at) {
 
   // Decision / Elbow: other lines that leave the same source, or run through this spot,
   // now branch from the diamond's bottom point and elbow over to their targets.
+  // Not when chaining: the first ◆'s other paths stay with it.
   const fromId = a.id;
-  for (const id of Array.from(connectorIds)) {
+  for (const id of fromDia ? [] : Array.from(connectorIds)) {
     if (id === c.id) continue;
     const o = await figma.getNodeByIdAsync(id);
     const od = alive(o) ? readData(o) : null;
@@ -712,7 +717,7 @@ async function assignDiamondSides(dia) {
   const pool = outs.length >= 3 ? ['top', 'right', 'bottom'] : ['right', 'bottom'];
   let best = null;
   for (const perm of permutations(pool, outs.length)) {
-    const routes = outs.map((e, i) => route(D, e.tb, Object.assign({}, DEFAULTS, e.od.style, { path: 'elbow', startSide: perm[i], endSide: (e.od.style && e.od.style.endSide) || 'left' }), D, e.tb).verts);
+    const routes = outs.map((e, i) => { const es = (e.od.style && e.od.style.endSide) || 'auto'; return route(D, e.tb, Object.assign({}, DEFAULTS, e.od.style, { path: 'elbow', startSide: perm[i], endSide: es === 'auto' && e.tb.x >= D.x + D.w ? 'left' : es }), D, e.tb).verts; });
     let cost = 0, len = 0;
     for (let i = 0; i < routes.length; i++) {
       len += lineLen(routes[i]);
@@ -725,8 +730,11 @@ async function assignDiamondSides(dia) {
   for (let i = 0; i < outs.length; i++) {
     const e = outs[i], side = best.perm[i];
     const st = Object.assign({}, DEFAULTS, e.od.style);
-    if (st.startSide === side && st.path === 'elbow' && st.startCap === 'NONE') continue;
-    e.od.style = Object.assign(st, { startSide: side, path: 'elbow', startCap: 'NONE' });
+    // Draw what was scored: a target to the right is entered from its left side. With 'auto' the
+    // shortest side may be a top/bottom edge behind the other targets, so the line crossed them.
+    const endSide = st.endSide === 'auto' && e.tb.x >= D.x + D.w ? 'left' : st.endSide;
+    if (st.startSide === side && st.endSide === endSide && st.path === 'elbow' && st.startCap === 'NONE') continue;
+    e.od.style = Object.assign(st, { startSide: side, endSide, path: 'elbow', startCap: 'NONE' });
     e.od.diaSide = side;
     writeData(e.o, e.od);
     await draw(e.o);
