@@ -1029,7 +1029,7 @@ test('Agent API Seam: options are checked and errors name the allowed values', (
   assert.throws(() => ffCheck('connect', { startside: 'top' }, FF_LINE_OPTS), /unknown option "startside"\. Allowed: .*startSide/);
   assert.throws(() => ffCheck('connect', { color: 'purple' }, FF_LINE_OPTS), /"color" must be orange · green · red · blue · grey or #RRGGBB/);
   assert.throws(() => ffCheck('connect', { path: 'zigzag' }, FF_LINE_OPTS), /must be one of elbow · curved · straight/);
-  assert.throws(() => ffCheck('connect', { labelStyle: 'branch' }, FF_LINE_OPTS), /Use FF\.branch\(line, question\)/);
+  assert.throws(() => ffCheck('connect', { labelStyle: 'branch' }, FF_LINE_OPTS), /Use FF\.diamond\(line, question\)/);
   assert.throws(() => ffCheck('connect', { dashed: 'yes' }, FF_LINE_OPTS), /must be true or false/);
   assert.throws(() => ffCheck('connect', { width: 0 }, FF_LINE_OPTS), /from 0\.5 to 20/);
   assert.throws(() => ffCheck('connect', { preset: 'Fancy' }, FF_LINE_OPTS), /Primary · Branch · Subtle · Success · Error/);

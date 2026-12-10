@@ -212,8 +212,8 @@ Scripts and AI agents (for example Claude through Figma's `use_figma`) can draw,
 ```js
 const FF = eval(src)(true);   // src = the engine saved in the file; see the full guide
 const line = await FF.connect(a, b, { label: 'Tap Save' });
-const { branch } = await FF.branch(line, 'Signed in?');
-await FF.connect(branch, c, { label: 'No' });
+const { dia } = await FF.diamond(line, 'Signed in?');   // the panel's Branch
+await FF.connect(dia, c, { label: 'No' });
 ```
 
 Full guide for scripts and agents: **[docs/AGENT-API.md](docs/AGENT-API.md)**.

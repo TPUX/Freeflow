@@ -18,7 +18,7 @@ const FF = eval(src)(true);              // true = API mode: no panel, no listen
 if (FF.version !== '2') throw new Error('Reopen Freeflow in this file to update its engine');
 ```
 
-You can pass nodes or node ID strings wherever an object, line or branch is expected. Return IDs from your script, not nodes.
+You can pass nodes or node ID strings wherever an object, line or ◆ is expected. Return IDs from your script, not nodes.
 
 ## 2. Panel words and API words
 
@@ -28,7 +28,8 @@ You can pass nodes or node ID strings wherever an object, line or branch is expe
 | Path: elbow / curved / straight | Line shape | `path: 'elbow' \| 'curved' \| 'straight'` |
 | Label | A short tag on a line | `labelStyle: 'chip'` (default) + `label` |
 | Condition | An IF card on a line | `labelStyle: 'block'` + `label` |
-| Branch (label type menu) | A ◆ diamond with a question: one line in, up to 3 paths out | `branch(line, question)` |
+| Branch (label type menu) | A ◆ with a question: one line in, up to 3 paths out | `diamond(line, question)` |
+| Shift-click a ◆ and a line | Makes the line a path out of the ◆ | `branch(diamond, line)` |
 | Yes / No / Else … | Path names out of a ◆, each with its own color | `label` on a path out of the ◆ |
 | Presets: Primary · Branch · Subtle · Success · Error | Saved line styles | `preset: 'Primary'` |
 | Remove (label) | Removes the label | `style(line, { label: '' })` |
@@ -37,7 +38,7 @@ You can pass nodes or node ID strings wherever an object, line or branch is expe
 | Retarget an end | Moves an end to another object | `reconnect(line, { to })` |
 | Delete | Removes the line and its label | `remove(line)` |
 
-The **Branch** preset is only a line style (orange, dashed). It does not add a ◆.
+The panel's **Branch** (in the label type menu) is `diamond()` in the API. `branch()` attaches a line to a ◆. The **Branch** preset is only a line style (orange, dashed); it does not add a ◆.
 
 ## 3. Recipes
 
@@ -54,9 +55,10 @@ await FF.connect(b, c, { labelStyle: 'block', label: 'If storage is on' });     
 
 // A decision: turn a line into  a → ◆ → b, then add more paths out
 const line = await FF.connect(s2, s5);
-const { branch } = await FF.branch(line, 'Has a subscription?', { color: 'blue' });
-await FF.connect(branch, s6, { label: 'No' });         // No = red, dashed, automatically
-await FF.style(branch, { label: 'Signed in?' });       // change the question
+const { dia } = await FF.diamond(line, 'Has a subscription?', { color: 'blue' });
+await FF.connect(dia, s6, { label: 'No' });            // No = red, dashed, automatically
+await FF.branch(dia, otherLine);                       // an existing line becomes a path out
+await FF.style(dia, { label: 'Signed in?' });          // change the question
 
 // Read before you change
 const all = await FF.list();                          // every line and ◆ on the page
@@ -77,19 +79,16 @@ await FF.remove([line, other]);
 | `connect(from, to, opts?)` | line | If the pair already has a line, it restyles that line and does not add one. |
 | `flow(nodes, opts?)` | lines | a→b→c… with the same options. |
 | `fan(from, targets, opts?)` | lines | from→each target. |
-| `branch(line, question, opts?)` | `{ branch, condition, text, lines }` | Turns the line into in-line + ◆ + out-line. `opts`: `color` only. Other lines that leave the same object (or cross that point) also become paths out of the ◆. |
-| `attachToBranch(branch, line)` | line | Makes an existing line a path out of the ◆. A new path gets the next free name (Yes → No → Else) and its color. |
-| `style(lineOrBranch, opts)` | node | A line takes every line option. A ◆ takes `color` and `label` (the question). |
+| `diamond(line, question, opts?)` | `{ dia, blk, text, lines }` | The panel's Branch. Turns the line into in-line + ◆ + out-line. `dia` = the ◆, `blk` = its question card, `lines` = all line IDs at the ◆. `opts`: `color` only. Other lines that leave the same object (or cross that point) also become paths out of the ◆. |
+| `branch(diamond, line)` | line | Makes an existing line a path out of the ◆. A new path gets the next free name (Yes → No → Else) and its color. |
+| `style(lineOrDiamond, opts)` | node | A line takes every line option. A ◆ takes `color` and `label` (the question). |
 | `reconnect(line, { from?, to? })` | line | Moves one or both ends. A new start at a ◆ makes the line a path out of it. |
 | `reverse(line)` | line | Swaps start and end. |
 | `remove(lineOrLines)` | number | Removes lines with their labels. Checks every ID first, so a bad ID removes nothing. |
-| `get(lineOrBranch)` | info | See section 6. |
-| `list({ node?, kind? }?)` | info[] | Lines and ◆ on the current page. `kind`: `'line'` or `'branch'`. |
+| `get(lineOrDiamond)` | info | See section 6. |
+| `list({ node?, kind? }?)` | info[] | Lines and ◆ on the current page. `kind`: `'line'` or `'diamond'`. |
 | `refresh()` | — | Redraws every line on the current page, for example after you move screens. |
-| `describe()` | object | Methods, options with allowed values and defaults, presets, branch names. |
-| `diamond(line, question, opts?)` | same as `branch` | Older name for `branch(line, question)`. |
-
-`branch(diamond, line)`, the older form, still attaches a line, the same as `attachToBranch`.
+| `describe()` | object | Methods, options with allowed values and defaults, presets, path names. |
 
 ## 5. Options
 
@@ -117,7 +116,7 @@ Other options:
 |---|---|---|
 | `from` / `to` | `reconnect` | node or id |
 | `node` | `list` | node or id: only items attached to it |
-| `kind` | `list` | `line` · `branch` |
+| `kind` | `list` | `line` · `diamond` |
 
 Rules that follow the panel:
 
@@ -132,17 +131,17 @@ A line:
 
 ```js
 { kind: 'line', id, name, from, to, fromName, toName,
-  fromBranch, toBranch,        // true when that end is a ◆
+  fromDiamond, toDiamond,      // true when that end is a ◆
   label, labelStyle,           // 'chip' | 'block'
   style: { color, dashed, path, startSide, endSide, startCap, endCap, width, radius, routing, layerOrder, labelPos },
   adjusted,                    // the designer moved the route by hand
   hidden }                     // an end is missing; the line is hidden until it comes back
 ```
 
-A ◆ branch:
+A ◆:
 
 ```js
-{ kind: 'branch', id, name, question, color, conditionId,
+{ kind: 'diamond', id, name, question, color, conditionId,
   incoming: [lineId], outgoing: [lineId], freeOutputs }
 ```
 
@@ -153,8 +152,8 @@ Every call checks its options before it changes anything. Errors start with `Fre
 ```
 Freeflow.connect: unknown option "startside". Allowed: preset, color, dashed, path, startSide, …
 Freeflow.connect: "color" must be orange · green · red · blue · grey or #RRGGBB, got "purple"
-Freeflow.connect: a branch is not a label style. Use FF.branch(line, question) to add a ◆ branch.
-Freeflow.connect: this ◆ branch already uses all 3 paths out (right · bottom · top)
+Freeflow.connect: Branch is not a label style. Use FF.diamond(line, question) to add a ◆.
+Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top)
 Freeflow.style: "Frame 12" is not a Freeflow line
 ```
 

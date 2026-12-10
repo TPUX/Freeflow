@@ -214,8 +214,8 @@ Figma 插件无法注册全局快捷键，因此本仓库附带两个可选的 [
 ```js
 const FF = eval(src)(true);   // src = 文件里保存的引擎，完整写法见下方指南
 const line = await FF.connect(a, b, { label: 'Tap Save' });
-const { branch } = await FF.branch(line, 'Signed in?');
-await FF.connect(branch, c, { label: 'No' });
+const { dia } = await FF.diamond(line, 'Signed in?');   // the panel's Branch
+await FF.connect(dia, c, { label: 'No' });
 ```
 
 脚本与 Agent 的完整指南（英文）：**[docs/AGENT-API.md](docs/AGENT-API.md)**。

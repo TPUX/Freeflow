@@ -1,5 +1,5 @@
 // ============================================================================
-// Agent API: FreeflowAPI — the same lines, labels and branches as the panel, for scripts and
+// Agent API: FreeflowAPI — the same lines, labels and ◆ diamonds as the panel, for scripts and
 // AI agents running through the Figma Plugin API (e.g. Claude via `use_figma`).
 // const FF = <engine source>(true);  await FF.connect(a, b, { color: 'green', label: 'Yes' })
 // Every call checks its options and throws a message that names the allowed values.
@@ -23,13 +23,13 @@ const FF_OPTIONS = {
   radius: { type: 'number', min: 0, max: 200, doc: 'Elbow corner radius in px.' },
   routing: { enum: ['direct', 'avoid'], doc: 'direct = shortest; avoid = detour around screens in between.' },
   layerOrder: { enum: ['behind', 'front'], doc: 'Layer the line under or above the screens.' },
-  label: { type: 'string', doc: 'Label text. "" removes the label (a branch path falls back to its Yes/No/Else name).' },
+  label: { type: 'string', doc: 'Label text. "" removes the label (a path out of a ◆ falls back to its Yes/No/Else name).' },
   labelStyle: { enum: ['chip', 'block'], doc: 'chip = Label (short tag); block = Condition (IF card).' },
   labelPos: { enum: ['left', 'center', 'right', 'top', 'bottom'], doc: 'Label position relative to its point on the line.' },
   from: { type: 'node', doc: 'New start object (node or id).' },
   to: { type: 'node', doc: 'New end object (node or id).' },
   node: { type: 'node', doc: 'Only items attached to this object (node or id).' },
-  kind: { enum: ['line', 'branch'], doc: 'Only lines or only branches.' },
+  kind: { enum: ['line', 'diamond'], doc: 'Only lines or only ◆ diamonds.' },
 };
 const FF_LINE_OPTS = ['preset', 'color', 'dashed', 'path', 'startSide', 'endSide', 'startCap', 'endCap', 'width', 'radius', 'routing', 'layerOrder', 'label', 'labelStyle', 'labelPos'];
 const FF_STYLE_FIELDS = ['dashed', 'path', 'startSide', 'endSide', 'startCap', 'endCap', 'width', 'radius', 'routing', 'layerOrder', 'labelStyle', 'labelPos'];
@@ -50,7 +50,7 @@ function ffCheck(method, opts, allowed) {
     if (allowed.indexOf(k) === -1) throw new Error('Freeflow.' + method + ': unknown option "' + k + '". Allowed: ' + allowed.join(', '));
     if (v === undefined) continue;
     const spec = FF_OPTIONS[k], bad = why => new Error('Freeflow.' + method + ': "' + k + '" ' + why + ', got ' + JSON.stringify(v));
-    if (k === 'labelStyle' && v === 'branch') throw new Error('Freeflow.' + method + ': a branch is not a label style. Use FF.branch(line, question) to add a ◆ branch.');
+    if (k === 'labelStyle' && (v === 'branch' || v === 'diamond')) throw new Error('Freeflow.' + method + ': Branch is not a label style. Use FF.diamond(line, question) to add a ◆.');
     if (spec.enum && spec.enum.indexOf(v) === -1) throw bad('must be one of ' + spec.enum.join(' · '));
     if (spec.type === 'boolean' && typeof v !== 'boolean') throw bad('must be true or false');
     if (spec.type === 'string' && typeof v !== 'string') throw bad('must be a string');
@@ -82,12 +82,12 @@ async function ffNode(method, x, what) {
 async function ffLine(method, x) {
   const c = await ffNode(method, x, 'line');
   const d = readData(c);
-  if (!d || !connectorIds.has(c.id)) throw new Error('Freeflow.' + method + ': "' + c.name + '" is not a Freeflow line' + (isDiamond(c) ? ' (it is a ◆ branch)' : ''));
+  if (!d || !connectorIds.has(c.id)) throw new Error('Freeflow.' + method + ': "' + c.name + '" is not a Freeflow line' + (isDiamond(c) ? ' (it is a ◆ diamond)' : ''));
   return { c, d };
 }
-async function ffBranchNode(method, x) {
-  const dia = await ffNode(method, x, 'branch');
-  if (!isDiamond(dia)) throw new Error('Freeflow.' + method + ': "' + dia.name + '" is not a ◆ branch');
+async function ffDiamondNode(method, x) {
+  const dia = await ffNode(method, x, 'diamond');
+  if (!isDiamond(dia)) throw new Error('Freeflow.' + method + ': "' + dia.name + '" is not a ◆ diamond' + (connectorIds.has(dia.id) ? '. To add a ◆ on this line, use FF.diamond(line, question).' : ''));
   return dia;
 }
 function ffDiamondInfo(dia) { try { return JSON.parse(gpd(dia, DIAMOND_KEY)) || {}; } catch (e) { return {}; } }
@@ -102,14 +102,14 @@ async function ffLineInfo(c) {
   return {
     kind: 'line', id: c.id, name: c.name,
     from: d.from, to: d.to, fromName: alive(a) ? a.name : null, toName: alive(b) ? b.name : null,
-    fromBranch: isDiamond(a), toBranch: isDiamond(b),
+    fromDiamond: isDiamond(a), toDiamond: isDiamond(b),
     label, labelStyle: st.labelStyle === 'block' ? 'block' : 'chip',
     style: { color: st.color, dashed: !!st.dashed, path: st.path, startSide: st.startSide, endSide: st.endSide, startCap: st.startCap, endCap: st.endCap, width: st.width, radius: st.radius, routing: st.routing, layerOrder: st.layerOrder, labelPos: st.labelPos },
     adjusted: !!(d.bendOffset || d.startOffset || d.endOffset || d.shift || d.verticalOffset),
     hidden: !!d.orphanSince,
   };
 }
-async function ffBranchInfo(dia) {
+async function ffDiamondInfoOut(dia) {
   const info = ffDiamondInfo(dia);
   const blk = info.block ? await figma.getNodeByIdAsync(info.block) : null;
   const t = alive(blk) ? labelTextNode(blk.type === 'GROUP' ? blk.children[0] : blk) : null;
@@ -120,7 +120,7 @@ async function ffBranchInfo(dia) {
     if (od && od.from === dia.id) outgoing.push(id);
   }
   const q = t ? t.characters : String(info.text || '');
-  return { kind: 'branch', id: dia.id, name: dia.name, question: q === PLACEHOLDER ? '' : q, color: info.tone || null, conditionId: alive(blk) ? blk.id : null, incoming, outgoing, freeOutputs: DIAMOND_OUTS.length - outgoing.length };
+  return { kind: 'diamond', id: dia.id, name: dia.name, question: q === PLACEHOLDER ? '' : q, color: info.tone || null, conditionId: alive(blk) ? blk.id : null, incoming, outgoing, freeOutputs: DIAMOND_OUTS.length - outgoing.length };
 }
 
 async function ffSetQuestion(dia, question) {
@@ -174,18 +174,18 @@ const FreeflowAPI = {
     Object.keys(FF_OPTIONS).forEach(k => { const s = FF_OPTIONS[k]; options[k] = Object.assign({ default: DEFAULTS[k] }, s); });
     return {
       version: FF_API_VERSION,
-      concepts: { line: 'A connector between two objects.', chip: 'Label: a short tag on a line (labelStyle "chip").', block: 'Condition: an IF card on a line (labelStyle "block").', branch: '◆ Branch: a diamond with a question; one line in, up to 3 paths out (right · bottom · top).' },
+      concepts: { line: 'A connector between two objects.', chip: 'Label: a short tag on a line (labelStyle "chip").', block: 'Condition: an IF card on a line (labelStyle "block").', diamond: 'Branch in the panel: a ◆ with a question; one line in, up to 3 paths out (right · bottom · top).' },
       methods: {
         connect: 'connect(from, to, opts?) → line. Same pair again restyles the existing line.',
         flow: 'flow([a, b, c, …], opts?) → lines a→b→c…',
         fan: 'fan(from, [b, c, …], opts?) → lines from→b, from→c …',
-        branch: 'branch(line, question, { color }?) → { branch, condition, text, lines }. Turns a line into in-line + ◆ + out-line.',
-        attachToBranch: 'attachToBranch(branch, line) → line. Makes an existing line a path out of the ◆.',
-        style: 'style(lineOrBranch, opts) → node. Lines take every line option; a branch takes { color, label } (label = the question).',
+        diamond: 'diamond(line, question, { color }?) → { dia, blk, text, lines }. The panel\'s Branch: turns a line into in-line + ◆ + out-line.',
+        branch: 'branch(diamond, line) → line. Makes an existing line a path out of the ◆.',
+        style: 'style(lineOrDiamond, opts) → node. Lines take every line option; a ◆ takes { color, label } (label = the question).',
         reconnect: 'reconnect(line, { from?, to? }) → line. Moves an end to another object.',
         reverse: 'reverse(line) → line. Swaps start and end.',
         remove: 'remove(lineOrLines) → number of lines removed.',
-        get: 'get(lineOrBranch) → info object.',
+        get: 'get(lineOrDiamond) → info object.',
         list: 'list({ node?, kind? }?) → info objects on the current page.',
         refresh: 'refresh() → redraws every line on the current page.',
         describe: 'describe() → this contract.',
@@ -205,7 +205,7 @@ const FreeflowAPI = {
     if (isOurs(a) && !isDiamond(a) || isOurs(b) && !isDiamond(b)) throw new Error('Freeflow.connect: lines connect objects, not Freeflow lines or labels');
     const existing = await findExisting(a.id, b.id);
     if (existing) return ffRestyle(existing, readData(existing), o);
-    if (isDiamond(a) && (await diamondOuts(a)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.connect: this ◆ branch already uses all 3 paths out (right · bottom · top)');
+    if (isDiamond(a) && (await diamondOuts(a)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top)');
     const keep = settings;
     settings = ffStyle(Object.assign({ labelStyle: 'chip', tone: DEFAULTS.tone }), o);
     pendingLabel = o.label ? o.label : '';
@@ -232,41 +232,38 @@ const FreeflowAPI = {
     return out;
   },
 
-  // branch(line, question, opts) adds a ◆. The older form branch(diamond, line) still attaches a line.
-  async branch(first, second, opts) {
+  // The panel's Branch: a ◆ with a question on this line.
+  async diamond(line, question, opts) {
+    const o = ffCheck('diamond', opts, ['color']);
+    if (question !== undefined && question !== null && typeof question !== 'string') throw new Error('Freeflow.diamond: question must be a string');
     scanPage();
-    const n = await ffNode('branch', first, 'line');
-    if (isDiamond(n)) return this.attachToBranch(n, second);
-    const o = ffCheck('branch', opts, ['color']);
-    if (second !== undefined && second !== null && typeof second !== 'string') throw new Error('Freeflow.branch: question must be a string');
-    const { c, d } = await ffLine('branch', n);
-    if (isDiamond(await figma.getNodeByIdAsync(d.from)) || isDiamond(await figma.getNodeByIdAsync(d.to))) throw new Error('Freeflow.branch: this line already starts or ends at a ◆ branch');
-    const question = String(second || '').trim();
-    if (question) { d.label = question; writeData(c, d); }
+    const { c, d } = await ffLine('diamond', line);
+    if (isDiamond(await figma.getNodeByIdAsync(d.from)) || isDiamond(await figma.getNodeByIdAsync(d.to))) throw new Error('Freeflow.diamond: this line already starts or ends at a ◆');
+    const q = String(question || '').trim();
+    if (q) { d.label = q; writeData(c, d); }
     const r = await makeDiamond(c, null);
-    if (!r) throw new Error('Freeflow.branch: both ends of the line must exist');
-    if (question) await ffSetQuestion(r.dia, question);
+    if (!r) throw new Error('Freeflow.diamond: both ends of the line must exist');
+    if (q) await ffSetQuestion(r.dia, q);
     if (o.color) await setDiamondTone(r.dia, ffHex(o.color));
-    const info = await ffBranchInfo(r.dia);
-    return { branch: r.dia, condition: r.blk, text: r.text, lines: info.incoming.concat(info.outgoing), dia: r.dia, blk: r.blk };
+    const info = await ffDiamondInfoOut(r.dia);
+    return { dia: r.dia, blk: r.blk, text: r.text, lines: info.incoming.concat(info.outgoing) };
   },
-  // Older name for branch(line, question, opts).
-  async diamond(line, question, opts) { return this.branch(line, question, opts); },
 
-  async attachToBranch(branch, line) {
+  // Makes an existing line a path out of the ◆.
+  async branch(diamond, line) {
     scanPage();
-    const dia = await ffBranchNode('attachToBranch', branch);
-    const { c, d } = await ffLine('attachToBranch', line);
+    const dia = await ffDiamondNode('branch', diamond);
+    const { c, d } = await ffLine('branch', line);
     if (d.from === dia.id) return c;
-    if (d.to === dia.id) throw new Error('Freeflow.attachToBranch: this line is the way into the ◆; attach a line that leaves it');
-    if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.attachToBranch: this ◆ branch already uses all 3 paths out');
+    if (d.to === dia.id) throw new Error('Freeflow.branch: this line is the way into the ◆; pass a line that should leave it');
+    if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.branch: this ◆ already uses all 3 paths out');
     await linkToDiamond(dia, c);
     return c;
   },
 
   async style(target, opts) {
     scanPage();
-    const n = await ffNode('style', target, 'line or branch');
+    const n = await ffNode('style', target, 'line or diamond');
     if (isDiamond(n)) {
       const o = ffCheck('style', opts, ['color', 'label']);
       if (o.color) await setDiamondTone(n, ffHex(o.color));
@@ -286,9 +283,9 @@ const FreeflowAPI = {
     const a = o.from ? await ffNode('reconnect', o.from, 'start object') : await figma.getNodeByIdAsync(d.from);
     const b = o.to ? await ffNode('reconnect', o.to, 'end object') : await figma.getNodeByIdAsync(d.to);
     if (alive(a) && alive(b) && a.id === b.id) throw new Error('Freeflow.reconnect: start and end would be the same object');
-    if (o.from && isDiamond(a)) {   // a new start at a ◆ = a path out of the branch
+    if (o.from && isDiamond(a)) {   // a new start at a ◆ = a path out of it
       if (o.to) { d.to = b.id; delete d.fb; writeData(c, d); }
-      return this.attachToBranch(a, c);
+      return this.branch(a, c);
     }
     if (o.from) { d.from = a.id; delete d.fa; }
     if (o.to) {
@@ -329,8 +326,8 @@ const FreeflowAPI = {
 
   async get(target) {
     scanPage();
-    const n = await ffNode('get', target, 'line or branch');
-    if (isDiamond(n)) return ffBranchInfo(n);
+    const n = await ffNode('get', target, 'line or diamond');
+    if (isDiamond(n)) return ffDiamondInfoOut(n);
     return ffLineInfo((await ffLine('get', n)).c);
   },
 
@@ -343,14 +340,14 @@ const FreeflowAPI = {
       const c = await figma.getNodeByIdAsync(id); const d = alive(c) ? readData(c) : null;
       if (!d || (only && d.from !== only && d.to !== only)) continue;
       touching.add(id);
-      if (o.kind !== 'branch') lines.push(await ffLineInfo(c));
+      if (o.kind !== 'diamond') lines.push(await ffLineInfo(c));
     }
     const out = lines;
     if (o.kind !== 'line') {
       for (const id of diamondIds) {
         const dia = await figma.getNodeByIdAsync(id);
         if (!alive(dia)) continue;
-        const info = await ffBranchInfo(dia);
+        const info = await ffDiamondInfoOut(dia);
         if (!only || only === dia.id || info.incoming.concat(info.outgoing).some(lid => touching.has(lid))) out.push(info);
       }
     }
