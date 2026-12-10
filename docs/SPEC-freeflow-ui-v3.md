@@ -1,11 +1,11 @@
-# SPEC: FreeConnect Settings Panel UI v3（Figma UI3 对齐与组件化重构）
+# SPEC: Freeflow Settings Panel UI v3（Figma UI3 对齐与组件化重构）
 
 | 字段 | 内容 |
 | --- | --- |
 | **文档状态** | Implemented |
 | **关联设计系统** | [DESIGN.md](../DESIGN.md) · [ui/tokens.csv](../ui/tokens.csv) |
-| **关联 ADR** | [ADR-freeconnect-ui-v3.md](./ADR-freeconnect-ui-v3.md) |
-| **前置 Spec** | [SPEC-freeconnect-ux-v2.md](./SPEC-freeconnect-ux-v2.md) |
+| **关联 ADR** | [ADR-freeflow-ui-v3.md](./ADR-freeflow-ui-v3.md) |
+| **前置 Spec** | [SPEC-freeflow-ux-v2.md](./SPEC-freeflow-ux-v2.md) |
 
 ---
 

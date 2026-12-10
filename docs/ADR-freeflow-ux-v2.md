@@ -1,4 +1,4 @@
-# ADR: FreeConnect (Freeflow Fork) UX 重构决策记录
+# ADR: Freeflow UX 重构决策记录
 
 - **日期**：2026-12-09
 - **状态**：Accepted（已确认实施）
@@ -9,7 +9,7 @@
 2. **预设字段范围**：预设不包含 `Start / End` 方向；起止边默认设为 `Auto`（自动计算最短路径）。
 3. **面板语言与视觉**：全英文，按 Figma UI3 原生 Inspector 规范重构并做 `/impeccable` 细节打磨。
 4. **模式心智说明**：Figma 原生 `Shift + Click` 仅支持同层级多选，跨层级选中画板内部触点后再 `Shift + Click` 外部画板会被 Figma 吞掉；因此保留 `Shift` 自动连线 + 针对嵌套元素的 `Pick target` 快捷触发（选中内部元素时自动高亮引导）。
-- **关联文档**：[SPEC-freeconnect-ux-v2.md](./SPEC-freeconnect-ux-v2.md)
+- **关联文档**：[SPEC-freeflow-ux-v2.md](./SPEC-freeflow-ux-v2.md)
 
 ---
 

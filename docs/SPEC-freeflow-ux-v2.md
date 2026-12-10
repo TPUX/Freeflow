@@ -1,9 +1,9 @@
-# SPEC: FreeConnect (Freeflow Fork) UX 与工程重构 v2.0
+# SPEC: Freeflow UX 与工程重构 v2.0
 
 - **仓库**：`Vontean/Freeflow`
 - **基线版本**：上游 Freeflow（`RENDER_VERSION = 12`）
-- **状态**：Implemented（面板与画布交互后续由 [SPEC-freeconnect-ui-v3.md](./SPEC-freeconnect-ui-v3.md)、[SPEC-freeconnect-canvas-bar-v4.md](./SPEC-freeconnect-canvas-bar-v4.md) 修订）
-- **关联 ADR**：[ADR-freeconnect-ux-v2.md](./ADR-freeconnect-ux-v2.md)
+- **状态**：Implemented（面板与画布交互后续由 [SPEC-freeflow-ui-v3.md](./SPEC-freeflow-ui-v3.md)、[SPEC-freeflow-canvas-bar-v4.md](./SPEC-freeflow-canvas-bar-v4.md) 修订）
+- **关联 ADR**：[ADR-freeflow-ux-v2.md](./ADR-freeflow-ux-v2.md)
 
 ---
 

@@ -1,4 +1,4 @@
-// FreeConnect (Freeflow Fork) — built from src/ via scripts/build.mjs.
+// Freeflow — built from src/ via scripts/build.mjs.
 // Do not edit code.js directly; edit modules in src/ and run: node scripts/build.mjs
 function freeflowEngine(FREEFLOW_API) {
 // === MODULE: src/01-config.js ===

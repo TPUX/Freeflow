@@ -1,4 +1,4 @@
-# FreeConnect — Product Intent & End-to-End QA Review Plan
+# Freeflow — Product Intent & End-to-End QA Review Plan
 
 > **Product Philosophy**: *Front-end minimal and natural as breathing (native Figma UI3 feel); back-end silent, deterministic, and self-healing.*  
 > Designers express flow intent directly on the canvas. Routing, layering, crossing breaks, label placement, and anchor continuity happen automatically without exposing low-level switches.
@@ -8,9 +8,9 @@
 - Visual tokens, panel layout, and canvas annotation specs → [`DESIGN.md`](../DESIGN.md)
 - Deep-module seams (`ConnectorGeometry`, `ConnectorRepository`, `CanvasRenderer`, `FreeflowAPI`) → [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md)
 - Agent / script API contract → [`skill/figma-freeflow/references/agent-api.md`](../skill/figma-freeflow/references/agent-api.md)
-- Branch mandatory labels & Quick Fill rules → [`docs/SPEC-freeconnect-branch-labels.md`](./SPEC-freeconnect-branch-labels.md)
-- On-canvas Action Bar interaction model → [`docs/SPEC-freeconnect-canvas-bar-v4.md`](./SPEC-freeconnect-canvas-bar-v4.md)
-- Settings Panel UI3 spec → [`docs/SPEC-freeconnect-ui-v3.md`](./SPEC-freeconnect-ui-v3.md)
+- Branch mandatory labels & Quick Fill rules → [`docs/SPEC-freeflow-branch-labels.md`](./SPEC-freeflow-branch-labels.md)
+- On-canvas Action Bar interaction model → [`docs/SPEC-freeflow-canvas-bar-v4.md`](./SPEC-freeflow-canvas-bar-v4.md)
+- Settings Panel UI3 spec → [`docs/SPEC-freeflow-ui-v3.md`](./SPEC-freeflow-ui-v3.md)
 
 ---
 

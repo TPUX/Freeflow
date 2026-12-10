@@ -1,6 +1,6 @@
-# FreeConnect UI3 Design System (`DESIGN.md`)
+# Freeflow UI3 Design System (`DESIGN.md`)
 
-> 本文件是 FreeConnect（Freeflow Fork）插件设置面板的视觉与组件契约。所有精确 token 数值的**唯一权威来源**为 [ui/tokens.csv](./ui/tokens.csv)，构建脚本会自动将其编译为 CSS Custom Properties 注入面板；前端组件禁止散落硬编码色值、字号或间距。
+> 本文件是 Freeflow插件设置面板的视觉与组件契约。所有精确 token 数值的**唯一权威来源**为 [ui/tokens.csv](./ui/tokens.csv)，构建脚本会自动将其编译为 CSS Custom Properties 注入面板；前端组件禁止散落硬编码色值、字号或间距。
 
 ---
 

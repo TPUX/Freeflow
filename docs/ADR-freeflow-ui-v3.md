@@ -1,8 +1,8 @@
-# ADR: FreeConnect Settings Panel UI v3 架构与交互决策
+# ADR: Freeflow Settings Panel UI v3 架构与交互决策
 
 - **日期**：2026-12-09
 - **状态**：Accepted（已由用户确认）
-- **关联文档**：[SPEC-freeconnect-ui-v3.md](./SPEC-freeconnect-ui-v3.md) · [DESIGN.md](../DESIGN.md) · [ui/tokens.csv](../ui/tokens.csv)
+- **关联文档**：[SPEC-freeflow-ui-v3.md](./SPEC-freeflow-ui-v3.md) · [DESIGN.md](../DESIGN.md) · [ui/tokens.csv](../ui/tokens.csv)
 
 ---
 

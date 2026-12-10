@@ -1,6 +1,6 @@
 # SPEC: Branch Outgoing Mandatory Labels & Quick-Fill Presets
 
-> Scope: FreeConnect (`Vontean/Freeflow`) — Branch (`◆`) outgoing connectors  
+> Scope: Freeflow (`Vontean/Freeflow`) — Branch (`◆`) outgoing connectors  
 > Status: Implemented · 2026-12-09
 
 ## 1. Problem & User Task

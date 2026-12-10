@@ -1,8 +1,8 @@
-# ADR: FreeConnect 画布单行浮动操作栏（On-canvas Action Bar v4）
+# ADR: Freeflow 画布单行浮动操作栏（On-canvas Action Bar v4）
 
 - **日期**：2026-12-09
 - **状态**：Accepted（用户已拍板）
-- **关联文档**：[SPEC-freeconnect-canvas-bar-v4.md](./SPEC-freeconnect-canvas-bar-v4.md)
+- **关联文档**：[SPEC-freeflow-canvas-bar-v4.md](./SPEC-freeflow-canvas-bar-v4.md)
 
 ---
 

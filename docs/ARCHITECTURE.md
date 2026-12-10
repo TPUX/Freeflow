@@ -1,6 +1,6 @@
-# FreeConnect Architecture (Deep Modules & Seams)
+# Freeflow Architecture (Deep Modules & Seams)
 
-FreeConnect is organized around **5 deep modules** with narrow, testable interfaces so geometry invariants and state synchronization live in one place rather than leaking across call sites.
+Freeflow is organized around **5 deep modules** with narrow, testable interfaces so geometry invariants and state synchronization live in one place rather than leaking across call sites.
 
 ## Module Map
 
