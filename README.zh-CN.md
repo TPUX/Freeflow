@@ -2,264 +2,143 @@
 
 [English](README.md) · **简体中文**
 
-免费的 Autoflow 风格 Figma 流程连线插件，支持标签（Chip）、菱形判断节点，并能自动绕开画框排布连线。
+Figma 流程连线插件。按住 Shift 点选两个画板，Freeflow 就会在它们之间画出一条整洁的箭头。你可以给线加标签、把它变成 ◆ 判断，之后随意移动画板，连线会跟着走，并自动避让。
 
-选中一个对象，按住 Shift 点击下一个，Freeflow 就会在两者之间画出箭头。连线数量不限，不需要账号，也不需要联网。连线、标签和菱形判断节点都是普通的 Figma 图层：关闭插件后仍可编辑；只要 Freeflow 开着，它们就会跟随所连接的对象移动。
+免费、不限数量，不需要账号，也不联网。每条线、每个标签和 ◆ 都是普通的 Figma 图层，关掉插件后仍可编辑。
 
-样式采用常见的流程标注风格：橙色流转线、IF 标签和判断卡片。
-
-> 插件界面为英文，下文中的按钮和菜单名称保留英文原文，方便对照。
-
----
+> 插件界面为英文，下文的按钮和菜单名保留英文原文，方便对照。
 
 ## 目录
 
 - [安装](#安装)
-- [绘制连线](#绘制连线)
-- [连线样式](#连线样式)
-- [标签](#标签)
-- [菱形判断节点](#菱形判断节点)
-- [面板与菜单命令](#面板与菜单命令)
-- [用 Hammerspoon 键盘控制](#用-hammerspoon-键盘控制)
-- [连线如何排布](#连线如何排布)
-- [用脚本调用 Freeflow（API 模式）](#用脚本调用-freeflowapi-模式)
-- [流程图规范](#流程图规范)
+- [画流程线](#画流程线)
+- [加标签和判断](#加标签和判断)
+- [改连线样式](#改连线样式)
+- [手动调整连线](#手动调整连线)
+- [让 AI agent 来画](#让-ai-agent-来画)
 - [常见问题](#常见问题)
-- [文件说明](#文件说明)
-
----
+- [开发者](#开发者)
+- [可选：用 Hammerspoon 加快捷键](#可选用-hammerspoon-加快捷键)
 
 ## 安装
 
-需要 Figma 桌面版，只需安装一次。
+需要 Figma 桌面版。导入一次后，每个文件都能用。
 
-1. 将本仓库克隆或下载到一个固定位置，例如 `~/Figma Plugins/freeflow`。
-2. 在 Figma 桌面版中打开任意设计文件。
-3. 打开主菜单，选择 **Plugins → Development → Import plugin from manifest…**
-4. 选择本文件夹中的 `manifest.json`。
-5. 通过 **Plugins → Development → Freeflow** 运行，或在快捷操作（⌘/Ctrl + /）中搜索 "Freeflow"。
+1. 把本仓库下载到一个固定的文件夹，例如 `~/Figma Plugins/freeflow`。
+2. 在 Figma 中打开任意设计文件，选择 **Plugins → Development → Import plugin from manifest…**
+3. 选择该文件夹里的 `manifest.json`。
+4. 运行 **Plugins → Development → Freeflow**，或在快捷操作（⌘ /）中搜索 "Freeflow"。
 
-插件设置会在每次使用之间自动保存。
+## 画流程线
 
----
-
-## 绘制连线
-
-| 想要 | 操作 |
+| 想要 | 这样做 |
 |---|---|
-| 连接两个对象 | 点击一个对象，再 **按住 Shift 点击** 下一个，箭头立即生成。继续按住 Shift 点击即可接着往下连。 |
-| 从画面内部的元素连线 | 选中按钮或列表行（⌘ + 点击可选到内部元素），点击面板顶部的 **Link**（或运行 **Plugins → Freeflow → Link from selection**），再点击目标。这一步不需要按 Shift，因此不会被 Figma 的选择层级规则"吞掉"点击。 |
-| 一次连接多个对象 | 按顺序选中它们，点击 **Connect selected**。可选择链式（`A → B → C`，按点击顺序）或扇形（`A → B, A → C`，从第一个对象发散）。 |
-| 关闭 Shift 点击连线 | 使用面板顶部的 **On/Off** 开关。关闭后 Shift 点击恢复为普通多选，已有连线仍会跟随对象移动。 |
+| 连接两个对象 | 选中一个，再按住 **Shift 点击**下一个。继续 Shift 点击可以一路连下去。 |
+| 从画板里的按钮连出 | 选中按钮（⌘ 点击），点面板状态栏里的 **Link to…**，再点击目标。 |
+| 恢复普通多选 | 关掉面板顶部的 **Auto-connect**。连线仍会跟随对象。 |
 
-- 连线默认从第一个对象的 **右侧** 出发，连到第二个对象的 **左侧**。可用 **Start / End** 选择器修改连接边，或选 **A**（自动）。
-- 刚画完一条线时，只要两个对象仍处于选中状态，这条线就可以继续编辑：修改 Start / End 或任何样式，它都会立即重绘。
-- 如果两个对象位于同一个 Section 或普通（非自动布局）Frame 中，连线会放进其中，随整组一起移动；否则放在页面上。
-- 删除对象时，与它相连的连线也会一并删除。
+Freeflow 开着时，连线会跟随对象移动。如果在关闭插件时移动过东西，重新打开它就会自动补齐。
 
----
+## 加标签和判断
 
-## 连线样式
+选中一条线，旁边会出现一个小工具条：**Preset ▾ · ● ▾ · + Add ▾**。
 
-选中一条或多条连线（或它们的标签），在面板中做的任何修改都会立即生效。
-
-| 选项 | 可选值 | 默认 |
+| 类型 | 样子 | 用于 |
 |---|---|---|
-| 路径 Path | 折线（带圆角）Elbow · 曲线 Curved · 直线 Straight | 折线 |
-| 颜色 Color | 见下表 | 橙色 |
-| 线型 Line | 实线 Solid · 虚线 Dotted（4/4 虚线） | 虚线 |
-| 粗细 Width | px | `2` |
-| 端点 End caps | 无 None · 箭头 Arrow · 三角 Triangle · 圆 Circle · 菱形 Diamond · 圆头 Round | 无 → 箭头 |
-| 起止边 Start / End side | 自动 Auto · 上 Top · 右 Right · 下 Bottom · 左 Left | 右 → 左 |
+| **Label** | 线上的小胶囊 | 简短的操作或结果：`Tap Save`、`Auto` |
+| **Condition** | 带 `IF` 标记的深色卡片 | 这一步依赖的条件：`If storage is on` |
+| **Branch** | 线上的 ◆，问题写在上方 | 有多个结果的判断 |
 
-**颜色**：
+点 **+ Add** 一下就加上 Label；旁边的 **▾** 可以在三种类型间切换。文字会自动选中，直接在画布上输入即可。
 
-| 名称 | 色值 | 常见用途 |
+**使用 ◆**
+
+- 从 ◆ 连出的线会按顺序自动加上标签：**Yes**（绿）、**No**（红、虚线）、**Else**（橙、虚线）。也可以在标签菜单里换成 `Timeout` 等其他结果。
+- 加一个结果：选中 ◆，再 **Shift 点击**一个画板。把已有的线接到 ◆：选中 ◆，再 Shift 点击那条线。
+- 一个 ◆ 最多 3 条出路。结果更多时，在其中一条出路上（例如 **Else**）再加一个 ◆。
+- 删除 ◆ 会一并删除它的问题和连线。只删了问题卡片？点一下 ◆ 就会恢复。
+
+## 改连线样式
+
+选中一条或多条线，用画布上的工具条或面板修改，改动立即生效。
+
+**预设**最快。新画的线默认用 **Primary**。
+
+| 预设 | 样子 | 用于 |
 |---|---|---|
-| 橙色 Orange | `#FF9500` | 流转（默认） |
-| 绿色 Green | `#34C759` | 是 / Yes |
-| 红色 Red | `#FF3B30` | 否 / No |
-| 蓝色 Blue | `#4657A4` | IF 标签颜色 |
-| 灰色 Grey | `#9EA3AB` | 次要路径 |
+| Primary | 橙色实线 | 主流程（默认） |
+| Branch | 橙色虚线 | 备选路径 |
+| Subtle | 灰色虚线，较细 | 次要或返回路径 |
+| Success | 绿色实线 | 成功结果 |
+| Error | 红色虚线 | 错误结果 |
 
-选中连线时，画布上标签选项下方还会出现一条工具栏，包含颜色色块和 **Dotted**（虚线）开关。点击色块会给整个元素换色：连线本身、它的 Chip 或卡片标签，以及它连入的菱形节点。
+想保存自己的样式：调好一条线后点 **+ Save**。线不匹配任何预设时，面板显示 **Custom**。
 
----
+面板还可以设置形状（Elbow · Curved · Straight）、实线或虚线、颜色、圆角、起点和终点的端点样式，以及线从哪一边出、从哪一边进（**Auto** 自动选最短路径）。
 
-## 标签
+## 手动调整连线
 
-点击一条连线，线上会出现三个选项：
+在画布上直接拖动连线，给它留出更多空间。Freeflow 会把你的拖动当作意图：
 
-- **Chip：** 线上的小标签，例如 `Yes`、`Tap Save` 或 `Auto`。
-- **Block statement：** 深色 IF 判断卡片，带 `IF` 标签，标签文字作为问题。
-- **Diamond statement：** 在连线上插入菱形判断节点，详见[菱形判断节点](#菱形判断节点)。
+- **整条拖动**：中间部分跟着走，两端沿着画板边缘滑动。
+- **拖选框的一条边**：只移动那一段。
+- **调整会被保留**：画板移动后放不下时，线会先回到自动路线，等空间够了再恢复成你调的样子。
+- **拖到画板上方松手了？** 线会回到原来的图层，不会被画板裁切。
 
-点击某个选项即可添加该样式的标签。文字会被自动选中，按 **Enter** 后直接输入。对已有标签的连线，点击这些选项可以切换样式。也可以在面板的 **Label** 输入框中输入，或直接在画布上编辑文字，修改会被保留。
+想重置一条线：改它的起止边或形状即可。
 
-- **位置：** Chip 默认居中于连线。可用位置控件左右移动，或直接拖动，Freeflow 会记住你把它放在连线的哪一侧。
-- **判断卡片不会乱跑：** Block statement 只在创建或切换为 Block 时居中于连线。之后无论移动卡片还是移动相连的对象，它都不会被拉回原位。若想重新居中，切换为 Chip 再切回 Block 即可。
-- 文字换行时标签向上增高，不会遮住下方的连线。
-- 标签和画布上的选项都是包裹自动布局 Frame 的 Group，因此上方不会显示 Frame 名称。
+## 让 AI agent 来画
 
----
+AI agent（例如通过 Figma `use_figma` 调用的 Claude）可以用脚本画线、读线、改线，效果和手画一样。前提是先在该文件里打开一次 Freeflow。
 
-## 菱形判断节点
+- Agent skill：[`skill/figma-freeconnect/`](skill/figma-freeconnect/SKILL.md)。用 `sh skill/install.sh` 安装，然后用 `$figma-freeconnect` 调用。
+- API 文档：[`agent-api.md`](skill/figma-freeconnect/references/agent-api.md)
 
-**Diamond statement** 会在点击位置把连线分开：线上插入一个小菱形判断节点（A → ◆ → B），节点上方放一张 Block statement 作为问题。文字会被自动选中，按 **Enter** 后直接输入。
+## 常见问题
 
-**菱形节点的连接点：**
-
-| 连接点 | 用途 |
+| 问题 | 解决 |
 |---|---|
-| 左 | 入口 |
-| 右 | 主出口 |
-| 下 | 分支 |
-| 上 | 问题卡片，或第三个出口 |
+| Shift 点击变成了多选，没有画线 | 打开面板顶部的 **Auto-connect**。 |
+| Shift 点击画板里的按钮，选中的却是整个画板 | 用 **Link to…**：选中按钮（⌘ 点击），点 **Link to…**，再点击目标。 |
+| 提示 "All connections full" | 这个 ◆ 已有 3 条出路。在其中一条出路上再加一个 ◆。 |
+| 移动东西后连线位置不对 | 打开 Freeflow，或运行 **Plugins → Freeflow → Refresh all connectors**。 |
+| 连线穿过了画板 | 手动设置 **Start** / **End** 边，或把画板间距拉大。 |
+| 脚本报错 "Open Freeflow once in this file first" | 在该文件里打开一次 Freeflow，再运行脚本。 |
 
-- **添加分支：** 选中 ◆，再 **按住 Shift 点击** 另一条连线，这条线就改为从菱形节点出发。也可以选中 ◆ 后按住 Shift 点击一个对象，画出新的分支。直接点击连线只会选中它。
-- **自动并入：** 从同一起点出发、或经过该位置的其他连线，会被改为从菱形节点的下方连接点分出。
-- **最优路径：** 菱形节点会尝试出线的所有连接点组合，优先选择没有交叉或重叠的方案，其次选择总长度最短的。一到两条出线时使用右、下；三条时使用上、右、下。有连线占用上方连接点时，问题卡片会移到菱形节点左侧。连接新线或移动对象时会重新计算。
-- **容量：** 一个菱形节点最多三个出口。三个都被占用时，Freeflow 不会再画新线，并提示 **"All connections full"**。
-- **每条线都是独立的连线。** 点击菱形节点的任意进出连线，都可以给它加 Chip，例如 Yes / No。
-- **移动与删除：** 卡片跟随菱形节点移动。删除菱形节点会同时删除它的卡片和所有相连的连线（包括 Chip）。
-- **不小心删掉了卡片？** 点击它的菱形节点，卡片会以最后一次的问题文字和节点颜色重新出现在上方。
+## 开发者
 
----
-
-## 面板与菜单命令
-
-**面板**
-
-| 控件 | 作用 |
+| 路径 | 说明 |
 |---|---|
-| **On/Off** | 开启或关闭 Shift 点击连线 |
-| **Link** | 把选中的内部元素连到你接下来点击的对象 |
-| **Connect selected** | 将选中的对象按链式或扇形连起来 |
-| **Reverse** | 反转选中连线的方向 |
-| **Delete** | 删除选中的连线，以及与选中对象相连的所有连线 |
-| **Select all** | 选中所有连线 |
-| **Refresh** | 重绘所有连线 |
-| 折叠箭头 | 把面板收起为一条小栏，保留快捷的 Connect 按钮。鼠标悬停可查看状态。 |
+| `src/` | 插件源码。`node scripts/build.mjs` 生成 `code.js`（不要手改 `code.js`）。 |
+| `ui/` | 面板源码。`node scripts/build-ui.mjs` 生成 `ui.html`。 |
+| `tests/` | `node --test` |
+| [`DESIGN.md`](DESIGN.md) | 面板设计系统与 token |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 模块划分与接口 |
+| [`docs/PRODUCT-QA-PLAN.md`](docs/PRODUCT-QA-PLAN.md) | 产品意图、用户故事与验收清单 |
+| `docs/ADR-*`、`docs/SPEC-*` | 各版本的设计决策与规格 |
 
-**Plugins → Freeflow 菜单**
+## 可选：用 Hammerspoon 加快捷键
 
-| 命令 | 作用 |
+Figma 插件无法注册全局快捷键，所以仓库附带两个可选的 [Hammerspoon](https://www.hammerspoon.org/) 脚本（仅 macOS）。
+
+| 按键 | 作用 |
 |---|---|
-| Open Freeflow | 打开面板 |
-| Link from selection | 等同于 **Link** 按钮 |
-| Toggle Shift-click connect | 等同于 **On/Off** 开关 |
-| Refresh all connectors | 重绘当前页面的所有连线 |
+| ⌥ ` | 开关 Auto-connect |
+| ← → ↑ ↓ | 设置选中连线的起点边 |
+| Shift + ← → ↑ ↓ | 设置终点边 |
+| 按住 ⌥ 点击图层 | 把连线终点移到该图层 |
 
-选中连线时，Figma 右侧边栏会出现 **Edit with Freeflow** 按钮。
+只有在 Freeflow 打开且选中了连线时，方向键才会被接管；其他时候照常使用。
 
----
+**安装**
 
-## 用 Hammerspoon 键盘控制
-
-Figma 插件无法注册全局快捷键，因此本仓库附带两个可选的 [Hammerspoon](https://www.hammerspoon.org/) 脚本（仅限 macOS）来补上这些快捷键。
-
-| 按键 | 作用 | 脚本 |
-|---|---|---|
-| ⌥` | Figma 在前台时，开启或关闭 Shift 点击连线 | `freeflow-toggle.lua` |
-| ← → ↑ ↓ | 设置选中连线的起点连接边 | `freeflow-arrows.lua` |
-| Shift + ← → ↑ ↓ | 设置选中连线的终点连接边 | `freeflow-arrows.lua` |
-| 按住 ⌥ 点击另一个图层 | 把连线终点移到该图层。持续按住可以继续尝试其他图层。 | `freeflow-arrows.lua` |
-
-只有在 Freeflow 打开且选中了一条连线（或刚画完一条线）时，方向键才会被接管。没有选中连线、Freeflow 已关闭，或正在输入框中打字时，方向键照常用于微调位置和输入。
-
-### 设置步骤
-
-1. 安装 [Hammerspoon](https://www.hammerspoon.org/)，并授予 **辅助功能** 权限（系统设置 → 隐私与安全性 → 辅助功能）。
-2. 将本仓库 `hammerspoon/` 文件夹中的 `freeflow-toggle.lua` 和 `freeflow-arrows.lua` 复制到 `~/.hammerspoon/`。
-3. 在 `~/.hammerspoon/init.lua` 中加入以下两行：
+1. 安装 Hammerspoon，并在 **系统设置 → 隐私与安全性 → 辅助功能** 中允许它。
+2. 把 `hammerspoon/freeflow-toggle.lua` 和 `hammerspoon/freeflow-arrows.lua` 复制到 `~/.hammerspoon/`。
+3. 在 `~/.hammerspoon/init.lua` 中加入下面两行，再从 Hammerspoon 菜单栏图标选择 **Reload Config**：
 
    ```lua
    require("freeflow-toggle")
    require("freeflow-arrows")
    ```
 
-4. 重新载入 Hammerspoon 配置（菜单栏图标 → **Reload Config**）。
-5. 如果之前在 系统设置 → 键盘 → 键盘快捷键 → App 快捷键 中添加过 ⌥` 快捷键，请将其删除，避免两者同时触发。
-
-两个脚本可以单独安装，只需去掉另一个 `require` 行。
-
-### 工作原理
-
-- **⌥`** 会从 Figma 菜单栏运行 Freeflow 的 **Toggle Shift-click connect** 命令；如果菜单项无法访问，则改用快捷操作（⌘/）。
-- **方向键：** Freeflow 面板会连接 Hammerspoon 在 `localhost:8765` 上运行的一个小型 websocket，并告知当前是否选中了连线。只有选中连线时，方向键才会被拦截并发送给 Freeflow。该服务只监听本机回环地址，Mac 以外的设备都无法访问。面板关闭后心跳停止，几秒内方向键即恢复正常。
-
----
-
-## 连线如何排布
-
-- 连线连接在对象某一边的 **中点**：上、右、下或左。
-- 折线会 **以最短路径离开起点所在的画框**，所以手机画面里的按钮会先拉出画面再转弯；进入终点所在画框时同理。
-- 连线会 **避开其他画框**，从间隙中间绕行（与画框边缘保持 24px）。只有当画框内包含连接目标时，才会进入该画框。
-- 连线 **不会互相重叠。** 两条线要共用一段时，新画的那条会在旁边平行走线，间隔 8px（第三条间隔 16px，依此类推）。直角交叉是允许的。
-- **IF 卡片和菱形节点** 与画面一样被视为障碍物。其他连线的标签是"软"障碍物，连线会绕开它们，而不是压在上面或从后面穿过。
-- **同一侧的多条连线** 各自拥有独立的连接点，以该边中点为中心、间隔 8px 排开，并按去向排序，确保出线时互不交叉。只有一条线时保持在正中；菱形节点的连接点不会被分散。
-- 曲线和直线不会自动重新排布。
-- 插件开着时，连线会跟随对象移动。如果在插件关闭时移动了对象，重新打开插件（启动时会自动补齐）或运行 **Refresh all connectors** 即可。
-
----
-
-## 用脚本调用 Freeflow（API 模式）
-
-脚本和 AI Agent（例如 Claude 通过 Figma 的 `use_figma`）可以通过 Figma Plugin API 画出、读取和修改同样的连线。这样画出的就是真正的 Freeflow 连线：会跟随对象移动，也能在面板里改样式。
-
-- **前提：**在文件中打开过一次 Freeflow。它会把引擎保存进文件，脚本加载这个引擎后即可在无界面模式下运行。
-- **覆盖面板能做的事：**3 种线形（elbow · curved · straight）、Label 和 Condition 两种标签、带 Yes / No / Else 路径的 ◆ 分支、预设、起止边、端点形状、反转、改连接对象和删除。也能读取连线（`list`、`get`）。
-- **每次调用都会检查参数：**参数名或取值写错时直接报错，并列出允许的值。`FF.describe()` 会在运行时返回完整的接口说明。
-
-```js
-const FF = eval(src)(true);   // src = 文件里保存的引擎，完整写法见下方指南
-const line = await FF.connect(a, b, { label: 'Tap Save' });
-const { dia } = await FF.diamond(line, 'Signed in?');   // the panel's Branch
-await FF.connect(dia, c, { label: 'No' });
-```
-
-脚本与 Agent 的完整指南（英文）：**[skill/figma-freeconnect/references/agent-api.md](skill/figma-freeconnect/references/agent-api.md)**。
-
----
-
-## 流程图规范
-
-我们在流程图中使用的规则（英文原文供 Agent 使用，见 [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md)，修改时两处同步）：
-
-- **默认使用橙色实线，即 Primary 预设**（API 默认值，或 `preset: 'Primary'`）。只有在图表需要时才换其他颜色。
-- **Chip 就是标签。** 写成简短的动作或结果（`Tap Save`、`Yes`、`Upload fails`）。无需点击就会发生的步骤用 `Auto`。
-- **从点击目标出发。** 直接从按钮、列表行或开关连线，而不是在线上写"点击 X"。
-- **从左往右读。** 按流程顺序把画面排成一行（分支画面也一样），不要堆在它分出的画面下方。
-- **虚线表示可选路径**、替代路径和边界情况。
-- **判断用菱形节点。** 问题写成简短的是 / 否问句，例如 `Region restricted?` 或 `Success?`。
-- **保持 402px 栅格。** 画面、卡片和标注都是 402 宽，留足间距给标签。
-
----
-
-## 常见问题
-
-| 问题 | 解决方法 |
-|---|---|
-| 提示 "All connections full" | 一个菱形节点最多三个出口。可以在某条分支上再加一个菱形节点，或改为从画面出发连线。 |
-| Shift 点击变成了多选，没有画线 | Shift 点击连线已关闭。用 **On/Off** 开关打开，或用 Hammerspoon 脚本按 ⌥`。 |
-| ⌥` 或方向键没有反应 | 检查 Hammerspoon 是否有辅助功能权限、`init.lua` 中是否有 `require` 行、是否已重新载入配置。方向键还需要 Freeflow 处于打开状态并选中了一条连线。 |
-| 按住 Shift 点击画面里的按钮，却选中了整个画面 | 使用 **Link**：选中按钮（⌘ + 点击），点击 **Link**，再点击目标。 |
-| 移动对象后连线位置不对 | 重新打开 Freeflow，或运行 **Refresh all connectors**。 |
-| 手动调整过的分支跑到了其他连接点 | 连接新线或刷新后，菱形节点重新分配了连接点。重新设置一下连接边即可。 |
-| 连线穿过了画面 | 手动设置 **Start** 和 **End** 连接边，或把画面之间的间距留大一些。 |
-| 菱形节点的问题卡片不见了 | 点击菱形节点即可恢复。 |
-| 脚本报错 "Open Freeflow once in this file first" | 该文件中还没有保存引擎。先在该文件中打开一次 Freeflow，再重新运行脚本。 |
-
----
-
-## 文件说明
-
-| 文件 | 说明 |
-|---|---|
-| `manifest.json` | 插件定义 |
-| `code.js` | 插件逻辑，由 `node scripts/build.mjs` 从 `src/` 构建生成（不要手动修改） |
-| `src/` | 源码模块；`src/08-api.js` 是脚本与 Agent 接口 |
-| `skill/figma-freeconnect/` | Agent skill（`$figma-freeconnect`），其中 `references/agent-api.md` 是完整的 API 指南。安装或更新：`sh skill/install.sh` |
-| `ui.html` | 面板界面 |
-| `hammerspoon/freeflow-toggle.lua` | 可选：⌥` 开关 Shift 点击连线 |
-| `hammerspoon/freeflow-arrows.lua` | 可选：方向键控制连接边 |
+方向键通过本机 `localhost:8765` 与面板通信，外部设备无法访问。
