@@ -1,0 +1,7 @@
+interface:
+  display_name: "Figma Freeflow"
+  short_description: "用 Freeflow 引擎在 Figma 里画、读、改流程线、标签和 ◆ 判断"
+  default_prompt: "使用 $figma-freeflow 在这个 Figma 文件里画流程线："
+
+policy:
+  allow_implicit_invocation: false

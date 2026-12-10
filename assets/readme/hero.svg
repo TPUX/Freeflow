@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
+  <title id="title">Freeflow — flow arrows for Figma</title>
+  <desc id="desc">A Sign in screen whose button connects through an orange line to a decision diamond asking "Signed in?". A green Yes path leads to Home, a red dashed No path leads to Error.</desc>
+
+  <!-- Figma canvas -->
+  <rect width="1200" height="400" rx="24" fill="#1E1E1E"/>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <text x="64" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="2" fill="#8E8E93">FIGMA PLUGIN</text>
+    <text x="60" y="190" font-size="88" font-weight="700" letter-spacing="-2" fill="#FFFFFF">Freeflow</text>
+    <text x="64" y="244" font-size="28" font-weight="600" fill="#E5E5EA">Flow arrows for Figma.</text>
+    <text x="64" y="282" font-size="22" fill="#A1A1A6">Shift-click two screens. The line follows.</text>
+    <text x="64" y="340" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8E8E93">Free · Unlimited · No account</text>
+  </g>
+
+  <g id="screens" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <!-- Sign in -->
+    <rect x="640" y="96" width="150" height="208" rx="22" fill="#F5F5F7"/>
+    <text x="658" y="132" font-size="18" font-weight="600" fill="#1C1C1E">Sign in</text>
+    <rect x="658" y="146" width="114" height="22" rx="6" fill="#E2E2E8"/>
+    <rect x="658" y="174" width="114" height="22" rx="6" fill="#E2E2E8"/>
+    <rect x="658" y="210" width="114" height="34" rx="10" fill="#4657A4"/>
+    <text x="715" y="233" font-size="16" font-weight="500" fill="#FFFFFF" text-anchor="middle">Sign in</text>
+    <!-- Home -->
+    <rect x="1000" y="56" width="140" height="146" rx="22" fill="#F5F5F7"/>
+    <text x="1018" y="92" font-size="18" font-weight="600" fill="#1C1C1E">Home</text>
+    <rect x="1018" y="106" width="104" height="36" rx="10" fill="#E2E2E8"/>
+    <rect x="1018" y="150" width="104" height="36" rx="10" fill="#E2E2E8"/>
+    <!-- Error -->
+    <rect x="1000" y="232" width="140" height="128" rx="22" fill="#F5F5F7"/>
+    <text x="1018" y="268" font-size="18" font-weight="600" fill="#1C1C1E">Error</text>
+    <rect x="1018" y="282" width="104" height="40" rx="10" fill="#FCE3E1"/>
+  </g>
+
+  <!-- Button → ◆ -->
+  <g id="line-in">
+    <path d="M772 227 H800 Q808 227 808 219 V208 Q808 200 816 200 H858" fill="none" stroke="#FF9500" stroke-width="2.5"/>
+    <circle cx="772" cy="227" r="5" fill="#FF9500"/>
+  </g>
+
+  <!-- ◆ with its question card -->
+  <g id="decision" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <rect x="800" y="90" width="124" height="60" rx="14" fill="#26272B"/>
+    <rect x="814" y="101" width="24" height="18" rx="5" fill="#FF9500" fill-opacity="0.15"/>
+    <text x="826" y="114" font-size="11" font-weight="600" fill="#FFAA33" text-anchor="middle">IF</text>
+    <text x="814" y="139" font-size="18" font-weight="500" fill="#FFFFFF">Signed in?</text>
+    <polygon points="870,188 882,200 870,212 858,200" fill="#1E1E1E" stroke="#FF9500" stroke-width="2.5" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Yes → Home -->
+  <g id="path-yes">
+    <path d="M882 200 H936 Q944 200 944 192 V137 Q944 129 952 129 H990" fill="none" stroke="#34C759" stroke-width="2.5"/>
+    <polygon points="988,122 1000,129 988,136" fill="#34C759"/>
+  </g>
+  <g id="chip-yes" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <rect x="918" y="150" width="52" height="28" rx="14" fill="#2B643C" stroke="#34C759" stroke-width="1.5"/>
+    <text x="944" y="170" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle">Yes</text>
+  </g>
+
+  <!-- No → Error -->
+  <g id="path-no">
+    <path d="M870 212 V288 Q870 296 878 296 H990" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-dasharray="6 5"/>
+    <polygon points="988,289 1000,296 988,303" fill="#FF3B30"/>
+  </g>
+  <g id="chip-no" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <rect x="910" y="282" width="46" height="28" rx="14" fill="#7A3634" stroke="#FF3B30" stroke-width="1.5"/>
+    <text x="933" y="302" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle">No</text>
+  </g>
+</svg>
