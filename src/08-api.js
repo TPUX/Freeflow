@@ -179,7 +179,7 @@ const FreeflowAPI = {
         connect: 'connect(from, to, opts?) → line. Same pair again restyles the existing line.',
         flow: 'flow([a, b, c, …], opts?) → lines a→b→c…',
         fan: 'fan(from, [b, c, …], opts?) → lines from→b, from→c …',
-        diamond: 'diamond(line, question, { color }?) → { dia, blk, text, lines }. The panel\'s Branch: turns a line into in-line + ◆ + out-line.',
+        diamond: 'diamond(line, question, { color }?) → { dia, blk, text, lines }. The panel\'s Branch: turns a line into in-line + ◆ + out-line. On a path out of a ◆ it chains a second ◆ (for more than 3 outcomes).',
         branch: 'branch(diamond, line) → line. Makes an existing line a path out of the ◆.',
         style: 'style(lineOrDiamond, opts) → node. Lines take every line option; a ◆ takes { color, label } (label = the question).',
         reconnect: 'reconnect(line, { from?, to? }) → line. Moves an end to another object.',
@@ -205,7 +205,7 @@ const FreeflowAPI = {
     if (isOurs(a) && !isDiamond(a) || isOurs(b) && !isDiamond(b)) throw new Error('Freeflow.connect: lines connect objects, not Freeflow lines or labels');
     const existing = await findExisting(a.id, b.id);
     if (existing) return ffRestyle(existing, readData(existing), o);
-    if (isDiamond(a) && (await diamondOuts(a)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top)');
+    if (isDiamond(a) && (await diamondOuts(a)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top). For more outcomes, chain another ◆ on one of its paths: FF.diamond(path, question)');
     const keep = settings;
     settings = ffStyle(Object.assign({ labelStyle: 'chip', tone: DEFAULTS.tone }), o);
     pendingLabel = o.label ? o.label : '';
@@ -238,12 +238,9 @@ const FreeflowAPI = {
     if (question !== undefined && question !== null && typeof question !== 'string') throw new Error('Freeflow.diamond: question must be a string');
     scanPage();
     const { c, d } = await ffLine('diamond', line);
-    if (isDiamond(await figma.getNodeByIdAsync(d.from)) || isDiamond(await figma.getNodeByIdAsync(d.to))) throw new Error('Freeflow.diamond: this line already starts or ends at a ◆');
-    const q = String(question || '').trim();
-    if (q) { d.label = q; writeData(c, d); }
-    const r = await makeDiamond(c, null);
+    if (isDiamond(await figma.getNodeByIdAsync(d.to))) throw new Error('Freeflow.diamond: this line goes into a ◆; add the new ◆ on a path out of it instead');
+    const r = await makeDiamond(c, null, question === undefined || question === null ? undefined : question);
     if (!r) throw new Error('Freeflow.diamond: both ends of the line must exist');
-    if (q) await ffSetQuestion(r.dia, q);
     if (o.color) await setDiamondTone(r.dia, ffHex(o.color));
     const info = await ffDiamondInfoOut(r.dia);
     return { dia: r.dia, blk: r.blk, text: r.text, lines: info.incoming.concat(info.outgoing) };
@@ -256,7 +253,7 @@ const FreeflowAPI = {
     const { c, d } = await ffLine('branch', line);
     if (d.from === dia.id) return c;
     if (d.to === dia.id) throw new Error('Freeflow.branch: this line is the way into the ◆; pass a line that should leave it');
-    if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.branch: this ◆ already uses all 3 paths out');
+    if ((await diamondOuts(dia)).length >= DIAMOND_OUTS.length) throw new Error('Freeflow.branch: this ◆ already uses all 3 paths out. For more outcomes, chain another ◆ on one of its paths: FF.diamond(path, question)');
     await linkToDiamond(dia, c);
     return c;
   },

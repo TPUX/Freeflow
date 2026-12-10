@@ -60,6 +60,14 @@ await FF.connect(dia, s6, { label: 'No' });            // No = red, dashed, auto
 await FF.branch(dia, otherLine);                       // an existing line becomes a path out
 await FF.style(dia, { label: 'Signed in?' });          // change the question
 
+// More than 3 outcomes: a ◆ has 3 paths out, so chain a second ◆ on one of them
+const plan = await FF.diamond(line2, 'Plan type?');
+await FF.connect(plan.dia, sFree, { label: 'Free' });
+await FF.connect(plan.dia, sPro, { label: 'Pro' });
+const rest = await FF.connect(plan.dia, sTeam, { label: 'Else' });
+await FF.diamond(rest, 'Team or Enterprise?');         // rest keeps its "Else" name
+// rest now runs into the second ◆, and ◆ → sTeam is drawn for you; add more paths with connect()
+
 // Read before you change
 const all = await FF.list();                          // every line and ◆ on the page
 const mine = await FF.list({ node: s2 });             // only what touches s2
@@ -79,7 +87,7 @@ await FF.remove([line, other]);
 | `connect(from, to, opts?)` | line | If the pair already has a line, it restyles that line and does not add one. |
 | `flow(nodes, opts?)` | lines | a→b→c… with the same options. |
 | `fan(from, targets, opts?)` | lines | from→each target. |
-| `diamond(line, question, opts?)` | `{ dia, blk, text, lines }` | The panel's Branch. Turns the line into in-line + ◆ + out-line. `dia` = the ◆, `blk` = its question card, `lines` = all line IDs at the ◆. `opts`: `color` only. Other lines that leave the same object (or cross that point) also become paths out of the ◆. |
+| `diamond(line, question, opts?)` | `{ dia, blk, text, lines }` | The panel's Branch. Turns the line into in-line + ◆ + out-line. `dia` = the ◆, `blk` = its question card, `lines` = all line IDs at the ◆. `opts`: `color` only. Other lines that leave the same object (or cross that point) also become paths out of the ◆. On a path out of another ◆ it chains: the path keeps its name, the first ◆ keeps its other paths. |
 | `branch(diamond, line)` | line | Makes an existing line a path out of the ◆. A new path gets the next free name (Yes → No → Else) and its color. |
 | `style(lineOrDiamond, opts)` | node | A line takes every line option. A ◆ takes `color` and `label` (the question). |
 | `reconnect(line, { from?, to? })` | line | Moves one or both ends. A new start at a ◆ makes the line a path out of it. |
@@ -123,7 +131,8 @@ Rules that follow the panel:
 - Changing `startSide`, `endSide` or `path` clears the designer's manual route adjustments on that line.
 - A path out of a ◆ always has a name. `label: ''` puts back its Yes / No / Else name.
 - On a path out of a ◆, the names `Yes` · `No` · `Else` · `Success` · `Failed` · `Empty` · `Timeout` also set the path's color and dash, unless you also pass `color`, `dashed` or `preset`.
-- A ◆ has 3 ways out: right, bottom and top. A fourth path throws an error.
+- A ◆ has 3 ways out: right, bottom and top, one line per point so lines never overlap. A fourth path throws an error. For more outcomes, chain another ◆ on one of its paths with `diamond(path, question)` (see the recipe in section 3).
+- `diamond()` on a line that goes into a ◆ throws; use a path out of it.
 
 ## 6. What `get` and `list` return
 
@@ -153,7 +162,7 @@ Every call checks its options before it changes anything. Errors start with `Fre
 Freeflow.connect: unknown option "startside". Allowed: preset, color, dashed, path, startSide, …
 Freeflow.connect: "color" must be orange · green · red · blue · grey or #RRGGBB, got "purple"
 Freeflow.connect: Branch is not a label style. Use FF.diamond(line, question) to add a ◆.
-Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top)
+Freeflow.connect: this ◆ already uses all 3 paths out (right · bottom · top). For more outcomes, chain another ◆ on one of its paths: FF.diamond(path, question)
 Freeflow.style: "Frame 12" is not a Freeflow line
 ```
 
