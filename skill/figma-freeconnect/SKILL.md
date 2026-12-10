@@ -32,4 +32,3 @@ Drive the Freeflow plugin's engine from a `use_figma` script. Lines drawn this w
 ## Gotchas
 
 - Lines follow their screens live only while Freeflow is open. After a script moves screens, call `FF.refresh()`.
-- The panel's **Branch** is `FF.diamond()`; `FF.branch(diamond, line)` attaches a line to a ◆; the **Branch** preset is only an orange dashed style.
