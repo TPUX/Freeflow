@@ -1,10 +1,16 @@
-# Freeflow
+<h1 align="center">
+  <img src="./assets/readme/hero.gif" width="100%" alt="Freeflow, flow arrows for Figma: a Sign in button connects to a “Signed in?” decision, with a green Yes path to Home and a red dashed No path to Error">
+</h1>
 
-**English** · [简体中文](README.zh-CN.md)
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Flow arrows for Figma. Shift-click two screens and Freeflow draws a clean arrow between them. Label it, turn it into a ◆ decision, and keep moving screens: the lines follow and stay out of the way.
+Shift-click two screens and Freeflow draws a clean arrow between them. Label it, turn it into a ◆ decision, and keep moving screens: the lines follow and stay out of the way.
 
 Free, unlimited, no account or network. Every line, label and ◆ is an ordinary Figma layer, so it stays editable after the plugin closes.
+
+<p align="center">
+  <img src="./assets/readme/showcase.png" width="100%" alt="A sign-in flow drawn with Freeflow in Figma: Get started leads to Sign in, a Signed in? diamond splits into Yes to Home and No to Error, Home's avatar leads to Profile, and a grey dashed Retry path returns from Error to Sign in">
+</p>
 
 ## Contents
 

@@ -1,10 +1,16 @@
-# Freeflow
+<h1 align="center">
+  <img src="./assets/readme/hero.gif" width="100%" alt="Freeflow，Figma 流程连线插件：Sign in 按钮连到“Signed in?”判断，绿色 Yes 通往 Home，红色虚线 No 通往 Error">
+</h1>
 
-[English](README.md) · **简体中文**
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b></p>
 
 Figma 流程连线插件。按住 Shift 点选两个画板，Freeflow 就会在它们之间画出一条整洁的箭头。你可以给线加标签、把它变成 ◆ 判断，之后随意移动画板，连线会跟着走，并自动避让。
 
 免费、不限数量，不需要账号，也不联网。每条线、每个标签和 ◆ 都是普通的 Figma 图层，关掉插件后仍可编辑。
+
+<p align="center">
+  <img src="./assets/readme/showcase.png" width="100%" alt="用 Freeflow 在 Figma 中画的登录流程：Get started 进入 Sign in，Signed in? 判断分出 Yes 到 Home、No 到 Error，Home 的头像进入 Profile，灰色虚线 Retry 从 Error 回到 Sign in">
+</p>
 
 > 插件界面为英文，下文的按钮和菜单名保留英文原文，方便对照。
 

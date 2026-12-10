@@ -1,0 +1,19 @@
+{
+  "width": 1200,
+  "fps": 30,
+  "duration": 6.0,
+  "colors": 256,
+  "dither": "none",
+  "clip_to_base_alpha": true,
+  "max_size_mb": 2.0,
+  "reveals": [
+    { "id": "line-in", "axis": "x", "start": 0.3, "end": 1.1, "exit": { "start": 5.1, "end": 5.9 } },
+    { "id": "path-yes", "axis": "x", "start": 1.8, "end": 2.5, "exit": { "start": 5.1, "end": 5.9 } },
+    { "id": "path-no", "axis": "x", "start": 2.2, "end": 2.9, "exit": { "start": 5.1, "end": 5.9 } }
+  ],
+  "layers": [
+    { "id": "decision", "enter": { "start": 1.1, "end": 1.7, "from": [0, 8] }, "exit": { "start": 5.1, "end": 5.9, "to": [0, 0] } },
+    { "id": "chip-yes", "enter": { "start": 2.4, "end": 2.9, "from": [0, 6] }, "exit": { "start": 5.1, "end": 5.9, "to": [0, 0] } },
+    { "id": "chip-no", "enter": { "start": 2.8, "end": 3.3, "from": [0, 6] }, "exit": { "start": 5.1, "end": 5.9, "to": [0, 0] } }
+  ]
+}
