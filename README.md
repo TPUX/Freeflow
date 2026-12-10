@@ -96,8 +96,8 @@ To reset a line, change its start or end side, or its shape.
 
 AI agents (for example Claude with Figma's `use_figma`) can draw, read and edit the same lines from a script. Open Freeflow once in the file first.
 
-- Agent skill: [`skill/figma-freeconnect/`](skill/figma-freeconnect/SKILL.md). Install with `sh skill/install.sh`, then invoke `$figma-freeconnect`.
-- API reference: [`agent-api.md`](skill/figma-freeconnect/references/agent-api.md)
+- Agent skill: [`skill/figma-freeflow/`](skill/figma-freeflow/SKILL.md). Install with `sh skill/install.sh`, then invoke `$figma-freeflow`.
+- API reference: [`agent-api.md`](skill/figma-freeflow/references/agent-api.md)
 
 ## Troubleshooting
 

@@ -1056,7 +1056,7 @@ test('Agent API Seam: a preset sets the line, explicit options win over it', () 
 
 test('Agent API docs: every method and option is documented', () => {
   const { FF_OPTIONS } = loadAgentApi();
-  const doc = fs.readFileSync(path.join(root, 'skill/figma-freeconnect/references/agent-api.md'), 'utf8');
+  const doc = fs.readFileSync(path.join(root, 'skill/figma-freeflow/references/agent-api.md'), 'utf8');
   const api = fs.readFileSync(path.join(root, 'src/08-api.js'), 'utf8');
   const body = api.slice(api.indexOf('const FreeflowAPI'));
   const methods = [...body.matchAll(/^  (?:async )?(\w+)\(/gm)].map(m => m[1]);

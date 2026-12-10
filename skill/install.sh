@@ -1,9 +1,9 @@
 #!/bin/sh
-# Install the figma-freeconnect skill: a real copy in Codex's skills folder (the local source of
+# Install the figma-freeflow skill: a real copy in Codex's skills folder (the local source of
 # truth), then links from the other harnesses' skills folders to that copy.
 # Rerun after changing the skill in this repo.
 set -eu
-NAME=figma-freeconnect
+NAME=figma-freeflow
 SRC="$(cd "$(dirname "$0")" && pwd)/$NAME"
 DEST="$HOME/.codex/skills/$NAME"
 

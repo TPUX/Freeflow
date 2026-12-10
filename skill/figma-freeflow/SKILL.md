@@ -1,10 +1,10 @@
 ---
-name: figma-freeconnect
-description: "Draw, read and edit Freeflow (FreeConnect) flow lines, labels and ◆ decisions in a Figma file through use_figma. Explicitly invoked as $figma-freeconnect."
+name: figma-freeflow
+description: "Draw, read and edit Freeflow flow lines, labels and ◆ decisions in a Figma file through use_figma. Explicitly invoked as $figma-freeflow."
 disable-model-invocation: true
 ---
 
-# FreeConnect
+# Freeflow
 
 Drive the Freeflow plugin's engine from a `use_figma` script. Lines drawn this way are real Freeflow lines: they follow their screens and restyle in the panel, exactly like lines a designer draws by hand.
 

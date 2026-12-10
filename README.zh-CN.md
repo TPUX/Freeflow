@@ -98,8 +98,8 @@ Freeflow 开着时，连线会跟随对象移动。如果在关闭插件时移�
 
 AI agent（例如通过 Figma `use_figma` 调用的 Claude）可以用脚本画线、读线、改线，效果和手画一样。前提是先在该文件里打开一次 Freeflow。
 
-- Agent skill：[`skill/figma-freeconnect/`](skill/figma-freeconnect/SKILL.md)。用 `sh skill/install.sh` 安装，然后用 `$figma-freeconnect` 调用。
-- API 文档：[`agent-api.md`](skill/figma-freeconnect/references/agent-api.md)
+- Agent skill：[`skill/figma-freeflow/`](skill/figma-freeflow/SKILL.md)。用 `sh skill/install.sh` 安装，然后用 `$figma-freeflow` 调用。
+- API 文档：[`agent-api.md`](skill/figma-freeflow/references/agent-api.md)
 
 ## 常见问题
 

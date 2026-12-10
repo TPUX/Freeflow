@@ -7,7 +7,7 @@
 
 - Visual tokens, panel layout, and canvas annotation specs → [`DESIGN.md`](../DESIGN.md)
 - Deep-module seams (`ConnectorGeometry`, `ConnectorRepository`, `CanvasRenderer`, `FreeflowAPI`) → [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md)
-- Agent / script API contract → [`skill/figma-freeconnect/references/agent-api.md`](../skill/figma-freeconnect/references/agent-api.md)
+- Agent / script API contract → [`skill/figma-freeflow/references/agent-api.md`](../skill/figma-freeflow/references/agent-api.md)
 - Branch mandatory labels & Quick Fill rules → [`docs/SPEC-freeconnect-branch-labels.md`](./SPEC-freeconnect-branch-labels.md)
 - On-canvas Action Bar interaction model → [`docs/SPEC-freeconnect-canvas-bar-v4.md`](./SPEC-freeconnect-canvas-bar-v4.md)
 - Settings Panel UI3 spec → [`docs/SPEC-freeconnect-ui-v3.md`](./SPEC-freeconnect-ui-v3.md)

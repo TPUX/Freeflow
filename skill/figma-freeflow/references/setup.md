@@ -13,7 +13,7 @@ Two separate states, each fixed differently:
 
 So importing is done once per machine, and every file then needs Freeflow opened once. `use_figma` cannot run plugins: both states need Figma Desktop, by the user or through Computer Use.
 
-Source of the plugin: the FreeConnect repo, `https://github.com/Vontean/Freeflow` (`manifest.json` at its root; `code.js` is prebuilt, no build step to run it).
+Source of the plugin: the Freeflow repo, `https://github.com/Vontean/Freeflow` (`manifest.json` at its root; `code.js` is prebuilt, no build step to run it).
 
 ## Asking the user
 
@@ -27,7 +27,7 @@ Offer option 1 only when Computer Use is available in this session.
 ## Steps (for the user or for Computer Use)
 
 1. Open the file in Figma Desktop: `open "figma://file/<fileKey>"`.
-2. Only when not imported: Plugins → Development → Import plugin from manifest…, then pick `manifest.json` (in the file dialog, Cmd+Shift+G and paste the path). When `manifestExists` is false or nothing is imported, ask the user where the FreeConnect repo is, or clone it first.
+2. Only when not imported: Plugins → Development → Import plugin from manifest…, then pick `manifest.json` (in the file dialog, Cmd+Shift+G and paste the path). When `manifestExists` is false or nothing is imported, ask the user where the Freeflow repo is, or clone it first.
 3. Run it in this file: Cmd+/ (Quick actions) → type `Open Freeflow` → Enter. The Freeflow panel opens.
 4. Back in `use_figma`, check again: `engine.n` set and `FF.version === '2'`.
 
