@@ -216,13 +216,13 @@ const { dia } = await FF.diamond(line, 'Signed in?');   // the panel's Branch
 await FF.connect(dia, c, { label: 'No' });
 ```
 
-Full guide for scripts and agents: **[skill/freeconnect/references/agent-api.md](skill/freeconnect/references/agent-api.md)**.
+Full guide for scripts and agents: **[skill/figma-freeconnect/references/agent-api.md](skill/figma-freeconnect/references/agent-api.md)**.
 
 ---
 
 ## Conventions for flow diagrams
 
-The house rules we use for Tapo flows live in [skill/freeconnect/references/flow-conventions.md](skill/freeconnect/references/flow-conventions.md), so people and agents read the same list.
+The house rules we use for Tapo flows live in [skill/figma-freeconnect/references/flow-conventions.md](skill/figma-freeconnect/references/flow-conventions.md), so people and agents read the same list.
 
 ---
 
@@ -249,7 +249,7 @@ The house rules we use for Tapo flows live in [skill/freeconnect/references/flow
 | `manifest.json` | Plugin definition |
 | `code.js` | Plugin logic, built from `src/` by `node scripts/build.mjs` (do not edit by hand) |
 | `src/` | Source modules; `src/08-api.js` is the script and agent API |
-| `skill/freeconnect/` | Agent skill (`$freeconnect`); its `references/agent-api.md` is the full API guide |
+| `skill/figma-freeconnect/` | Agent skill (`$figma-freeconnect`); its `references/agent-api.md` is the full API guide |
 | `ui.html` | Panel UI |
 | `hammerspoon/freeflow-toggle.lua` | Optional ⌥` toggle for Shift-click connect |
 | `hammerspoon/freeflow-arrows.lua` | Optional arrow-key side control |

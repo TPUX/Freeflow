@@ -1,6 +1,6 @@
 ---
-name: freeconnect
-description: "Draw, read and edit Freeflow (FreeConnect) flow lines, labels and ◆ decisions in a Figma file through use_figma. Explicitly invoked as $freeconnect."
+name: figma-freeconnect
+description: "Draw, read and edit Freeflow (FreeConnect) flow lines, labels and ◆ decisions in a Figma file through use_figma. Explicitly invoked as $figma-freeconnect."
 disable-model-invocation: true
 ---
 
