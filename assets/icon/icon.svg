@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">Freeflow</title>
+  <!-- Figma canvas -->
+  <rect width="128" height="128" rx="28" fill="#1E1E1E"/>
+  <!-- One Freeflow line: filled-circle start, rounded elbow, triangle end (the Primary preset) -->
+  <path d="M30 88 H50 Q60 88 60 78 V50 Q60 40 70 40 H86" fill="none" stroke="#FF9500" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="30" cy="88" r="10" fill="#FF9500"/>
+  <path d="M84 26 L104 40 L84 54 Z" fill="#FF9500" stroke="#FF9500" stroke-width="4" stroke-linejoin="round"/>
+</svg>
