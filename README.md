@@ -203,52 +203,20 @@ You can install either script on its own. Just leave out the other `require` lin
 
 ## Scripting Freeflow (API mode)
 
-Scripts can draw the same connectors through the Figma Plugin API, from an AI agent (such as Claude through Figma's `use_figma`) or from any plugin code.
+Scripts and AI agents (for example Claude through Figma's `use_figma`) can draw, read and change the same lines through the Figma Plugin API. Lines drawn this way are real Freeflow lines: they follow their objects and can be restyled in the panel.
 
-Freeflow keeps everything in **shared plugin data** under the `freeflow` namespace, and the whole plugin is one function, `freeflowEngine(FREEFLOW_API)`. Each time Freeflow opens in a file, it saves its own source into that file (`figma.root` shared data `engine.0 … engine.{n-1}`, `engine.n`, `engine.sig`). A script loads that engine and runs it with no UI. Lines it draws are real Freeflow connectors, with the same colors, chips, blocks, diamonds and routing, and they move and restyle like any other once Freeflow is open.
-
-**Requirement:** open Freeflow once in the file (any page) so the engine is saved there.
+- **Requirement:** open Freeflow once in the file. It saves its engine there, and a script loads that engine with no UI.
+- **Covers what the panel does:** lines in all 3 shapes (elbow · curved · straight), Label and Condition labels, ◆ branches with Yes / No / Else paths, presets, sides, caps, reverse, retarget and delete. It can also read lines (`list`, `get`).
+- **Checks every call:** a wrong option name or value throws an error that lists the allowed values. `FF.describe()` returns the full contract at runtime.
 
 ```js
-await figma.setCurrentPageAsync(page);   // the API works on the current page
-
-const n = +figma.root.getSharedPluginData('freeflow', 'engine.n');
-if (!n) throw new Error('Open Freeflow once in this file first');
-let src = '';
-for (let i = 0; i < n; i++) src += figma.root.getSharedPluginData('freeflow', 'engine.' + i);
-const FF = eval(src)(true);              // true = API mode: no UI, no listeners
-
-await FF.connect(a, b, { color: 'orange', label: 'Tap Set up' });                          // chip label
-await FF.connect(b, c, { color: 'green', dashed: true, labelStyle: 'block', label: 'If storage is on' });
-await FF.flow([s1, s2, s3, s4], { color: 'orange' });                                      // chain
-
-const line = await FF.connect(s2, s5);
-const { dia } = await FF.diamond(line, 'Has a subscription?', { color: 'blue' });
-await FF.branch(dia, await FF.connect(dia, s6, { color: 'green', label: 'Yes' }));
-
-await FF.style(line, { labelPos: 'right' });
-await FF.refresh();
+const FF = eval(src)(true);   // src = the engine saved in the file; see the full guide
+const line = await FF.connect(a, b, { label: 'Tap Save' });
+const { branch } = await FF.branch(line, 'Signed in?');
+await FF.connect(branch, c, { label: 'No' });
 ```
 
-You can pass nodes or node ID strings.
-
-| Method | Returns |
-|---|---|
-| `connect(from, to, opts)` | The connector, or `null` if `from` is a diamond with all its points in use |
-| `flow(nodes, opts)` | An array of connectors |
-| `diamond(line, question, opts)` | `{ dia, blk, text }` |
-| `branch(dia, line)` | Makes an existing line start from the diamond |
-| `style(line, opts)` | The connector, redrawn |
-| `refresh()` | Redraws every connector on the current page |
-
-**Options:** `color` (orange · green · red · blue · grey, or a #hex), `dashed`, `path` (elbow · curved · straight), `startSide` / `endSide` (auto · top · right · bottom · left), `label`, `labelStyle` (chip · block), `labelPos` (left · center · right · top · bottom), `startCap` / `endCap`, `width`, `radius`.
-
-**Notes for scripts:**
-
-- API-drawn connectors default to the orange line with an orange chip, matching the panel default.
-- `figma.notify` throws inside some script runners. Freeflow's toasts go through a wrapper that ignores the error.
-- Old private plugin data is moved to shared data the first time Freeflow reads it.
-- `refresh()` and `branch()` reassign a diamond's points automatically. If you force a branch's start side (for example `top`), skip `refresh()` and redraw that line with `style()`.
+Full guide for scripts and agents: **[docs/AGENT-API.md](docs/AGENT-API.md)**.
 
 ---
 
@@ -287,7 +255,9 @@ The house rules we use for Tapo flows:
 | File | What it is |
 |---|---|
 | `manifest.json` | Plugin definition |
-| `code.js` | Plugin logic (plain JS, no build step) |
+| `code.js` | Plugin logic, built from `src/` by `node scripts/build.mjs` (do not edit by hand) |
+| `src/` | Source modules; `src/08-api.js` is the script and agent API |
+| `docs/AGENT-API.md` | Guide for scripts and AI agents |
 | `ui.html` | Panel UI |
 | `hammerspoon/freeflow-toggle.lua` | Optional ⌥` toggle for Shift-click connect |
 | `hammerspoon/freeflow-arrows.lua` | Optional arrow-key side control |

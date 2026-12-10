@@ -205,52 +205,20 @@ Figma 插件无法注册全局快捷键，因此本仓库附带两个可选的 [
 
 ## 用脚本调用 Freeflow（API 模式）
 
-脚本可以通过 Figma Plugin API 画出同样的连线，例如 AI Agent（如 Claude 通过 Figma 的 `use_figma`）或任何插件代码。
+脚本和 AI Agent（例如 Claude 通过 Figma 的 `use_figma`）可以通过 Figma Plugin API 画出、读取和修改同样的连线。这样画出的就是真正的 Freeflow 连线：会跟随对象移动，也能在面板里改样式。
 
-Freeflow 把所有数据存在 `freeflow` 命名空间下的 **共享插件数据（shared plugin data）** 中，整个插件就是一个函数 `freeflowEngine(FREEFLOW_API)`。每次在某个文件中打开 Freeflow，它都会把自身源码保存进该文件（`figma.root` 共享数据 `engine.0 … engine.{n-1}`、`engine.n`、`engine.sig`）。脚本加载这个引擎后即可在无界面模式下运行。脚本画出的就是真正的 Freeflow 连线，颜色、Chip、卡片、菱形节点和排布方式完全一致；之后打开 Freeflow，它们也能像其他连线一样移动和修改样式。
-
-**前提：** 先在该文件中（任意页面）打开一次 Freeflow，把引擎保存进去。
+- **前提：**在文件中打开过一次 Freeflow。它会把引擎保存进文件，脚本加载这个引擎后即可在无界面模式下运行。
+- **覆盖面板能做的事：**3 种线形（elbow · curved · straight）、Label 和 Condition 两种标签、带 Yes / No / Else 路径的 ◆ 分支、预设、起止边、端点形状、反转、改连接对象和删除。也能读取连线（`list`、`get`）。
+- **每次调用都会检查参数：**参数名或取值写错时直接报错，并列出允许的值。`FF.describe()` 会在运行时返回完整的接口说明。
 
 ```js
-await figma.setCurrentPageAsync(page);   // API 作用于当前页面
-
-const n = +figma.root.getSharedPluginData('freeflow', 'engine.n');
-if (!n) throw new Error('Open Freeflow once in this file first');
-let src = '';
-for (let i = 0; i < n; i++) src += figma.root.getSharedPluginData('freeflow', 'engine.' + i);
-const FF = eval(src)(true);              // true = API 模式：无界面、无监听
-
-await FF.connect(a, b, { color: 'orange', label: 'Tap Set up' });                          // Chip 标签
-await FF.connect(b, c, { color: 'green', dashed: true, labelStyle: 'block', label: 'If storage is on' });
-await FF.flow([s1, s2, s3, s4], { color: 'orange' });                                      // 链式连接
-
-const line = await FF.connect(s2, s5);
-const { dia } = await FF.diamond(line, 'Has a subscription?', { color: 'blue' });
-await FF.branch(dia, await FF.connect(dia, s6, { color: 'green', label: 'Yes' }));
-
-await FF.style(line, { labelPos: 'right' });
-await FF.refresh();
+const FF = eval(src)(true);   // src = 文件里保存的引擎，完整写法见下方指南
+const line = await FF.connect(a, b, { label: 'Tap Save' });
+const { branch } = await FF.branch(line, 'Signed in?');
+await FF.connect(branch, c, { label: 'No' });
 ```
 
-参数可以传节点对象，也可以传节点 ID 字符串。
-
-| 方法 | 返回 |
-|---|---|
-| `connect(from, to, opts)` | 连线；如果 `from` 是连接点已用满的菱形节点，则返回 `null` |
-| `flow(nodes, opts)` | 连线数组 |
-| `diamond(line, question, opts)` | `{ dia, blk, text }` |
-| `branch(dia, line)` | 让一条已有连线改为从菱形节点出发 |
-| `style(line, opts)` | 重绘后的连线 |
-| `refresh()` | 重绘当前页面的所有连线 |
-
-**选项：** `color`（orange · green · red · blue · grey，或 #色值）、`dashed`、`path`（elbow · curved · straight）、`startSide` / `endSide`（auto · top · right · bottom · left）、`label`、`labelStyle`（chip · block）、`labelPos`（left · center · right · top · bottom）、`startCap` / `endCap`、`width`、`radius`。
-
-**脚本注意事项：**
-
-- 通过 API 画出的连线默认是橙色连线配橙色 Chip，与面板默认一致。
-- 在部分脚本运行环境中调用 `figma.notify` 会报错。Freeflow 的提示信息经过一层封装，会忽略这个错误。
-- 旧版的私有插件数据会在 Freeflow 首次读取时迁移到共享数据。
-- `refresh()` 和 `branch()` 会自动重新分配菱形节点的连接点。如果你手动指定了某条分支的起点边（例如 `top`），请不要调用 `refresh()`，改用 `style()` 单独重绘这条线。
+脚本与 Agent 的完整指南（英文）：**[docs/AGENT-API.md](docs/AGENT-API.md)**。
 
 ---
 
@@ -289,7 +257,9 @@ await FF.refresh();
 | 文件 | 说明 |
 |---|---|
 | `manifest.json` | 插件定义 |
-| `code.js` | 插件逻辑（纯 JS，无需构建） |
+| `code.js` | 插件逻辑，由 `node scripts/build.mjs` 从 `src/` 构建生成（不要手动修改） |
+| `src/` | 源码模块；`src/08-api.js` 是脚本与 Agent 接口 |
+| `docs/AGENT-API.md` | 脚本与 AI Agent 调用指南 |
 | `ui.html` | 面板界面 |
 | `hammerspoon/freeflow-toggle.lua` | 可选：⌥` 开关 Shift 点击连线 |
 | `hammerspoon/freeflow-arrows.lua` | 可选：方向键控制连接边 |

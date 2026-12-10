@@ -15,6 +15,7 @@ const files = [
   '05-canvas-widgets.js',
   '06-label-session.js',
   '07-controller.js',
+  '08-api.js',
 ];
 
 const header = `// FreeConnect (Freeflow Fork) — built from src/ via scripts/build.mjs.
@@ -24,7 +25,7 @@ function freeflowEngine(FREEFLOW_API) {
 
 const footer = `}
 
-const ENGINE_VERSION = '43';
+const ENGINE_VERSION = '44';
 freeflowEngine(false);
 // Publish the engine into this file (only when it changed) so AI agents can draw the same connectors.
 try {

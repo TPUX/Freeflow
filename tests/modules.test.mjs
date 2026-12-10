@@ -1010,3 +1010,50 @@ test('ConnectorGeometry Seam: a live whole-route drag follows the pointer althou
   figmaDrag(5, { x: plan.mainBox[0], y: plan.mainBox[1] });
   assert.deepEqual({ ...applied }, { dx: 35, dy: 0 });
 });
+
+function loadAgentApi() {
+  const cfg = fs.readFileSync(path.join(root, 'src/01-config.js'), 'utf8');
+  const api = fs.readFileSync(path.join(root, 'src/08-api.js'), 'utf8');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(cfg + '\n' + api.slice(0, api.indexOf('const FreeflowAPI')) +
+    '\n;this.__exports = { ffCheck, ffStyle, FF_OPTIONS, FF_LINE_OPTS };', ctx);
+  return ctx.__exports;
+}
+
+test('Agent API Seam: options are checked and errors name the allowed values', () => {
+  const { ffCheck, FF_LINE_OPTS } = loadAgentApi();
+  const ok = { color: 'green', dashed: true, path: 'curved', startSide: 'top', endCap: 'NONE', width: 2, label: 'Yes', labelStyle: 'block', labelPos: 'right', preset: 'branch' };
+  assert.equal(ffCheck('connect', ok, FF_LINE_OPTS), ok);
+  assert.deepEqual({ ...ffCheck('connect', undefined, FF_LINE_OPTS) }, {});
+  assert.throws(() => ffCheck('connect', { startside: 'top' }, FF_LINE_OPTS), /unknown option "startside"\. Allowed: .*startSide/);
+  assert.throws(() => ffCheck('connect', { color: 'purple' }, FF_LINE_OPTS), /"color" must be orange · green · red · blue · grey or #RRGGBB/);
+  assert.throws(() => ffCheck('connect', { path: 'zigzag' }, FF_LINE_OPTS), /must be one of elbow · curved · straight/);
+  assert.throws(() => ffCheck('connect', { labelStyle: 'branch' }, FF_LINE_OPTS), /Use FF\.branch\(line, question\)/);
+  assert.throws(() => ffCheck('connect', { dashed: 'yes' }, FF_LINE_OPTS), /must be true or false/);
+  assert.throws(() => ffCheck('connect', { width: 0 }, FF_LINE_OPTS), /from 0\.5 to 20/);
+  assert.throws(() => ffCheck('connect', { preset: 'Fancy' }, FF_LINE_OPTS), /Primary · Branch · Subtle · Success · Error/);
+  assert.throws(() => ffCheck('branch', { dashed: true }, ['color']), /Allowed: color/);
+  assert.throws(() => ffCheck('connect', 'green', FF_LINE_OPTS), /options must be an object/);
+});
+
+test('Agent API Seam: a preset sets the line, explicit options win over it', () => {
+  const { ffStyle } = loadAgentApi();
+  const st = ffStyle({ labelStyle: 'block' }, { preset: 'Subtle', dashed: false, color: 'red' });
+  assert.equal(st.width, 1.5);
+  assert.equal(st.dashed, false);
+  assert.equal(st.color, '#FF3B30');
+  assert.equal(st.tone, '#FF3B30');
+  assert.equal(st.labelStyle, 'block');
+});
+
+test('Agent API docs: every method and option is documented', () => {
+  const { FF_OPTIONS } = loadAgentApi();
+  const doc = fs.readFileSync(path.join(root, 'docs/AGENT-API.md'), 'utf8');
+  const api = fs.readFileSync(path.join(root, 'src/08-api.js'), 'utf8');
+  const body = api.slice(api.indexOf('const FreeflowAPI'));
+  const methods = [...body.matchAll(/^  (?:async )?(\w+)\(/gm)].map(m => m[1]);
+  assert.ok(methods.length >= 12);
+  for (const m of methods) assert.ok(doc.includes('`' + m + '('), 'missing method in docs: ' + m);
+  for (const k of Object.keys(FF_OPTIONS)) assert.ok(doc.includes('`' + k + '`'), 'missing option in docs: ' + k);
+});
